@@ -12,6 +12,15 @@ SOURCE_URL = "https://arbi.wf.wiki/"
 WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
 JST = ZoneInfo("Asia/Tokyo")
 
+CIRCLE_NODES = {
+    "Terrorem", "Munio", "Sinai", "Hyf",
+    "Tyana Pass", "Ose", "Helene"
+}
+
+HEART_NODES = {
+    "Alator", "Cinxia", "Odin", "Oestrus", "Callisto"
+}
+
 TRANSLATIONS = {
     "虚空洪流": "VOID洪流",
     "拦截": "傍受",
@@ -42,6 +51,25 @@ def translate(text):
     return text
 
 
+def add_node_mark(text):
+    match = re.search(r"@\s*([^,]+)", text)
+
+    if not match:
+        return text
+
+    node = match.group(1).strip()
+
+    if node in CIRCLE_NODES:
+        mark = " ○"
+    elif node in HEART_NODES:
+        mark = " ♥️"
+    else:
+        return text
+
+    start, end = match.span(1)
+    return text[:end] + mark + text[end:]
+
+
 async def get_schedule_text():
     async with async_playwright() as p:
         browser = await p.chromium.launch()
@@ -63,8 +91,6 @@ async def get_schedule_text():
 
         await page.wait_for_timeout(3000)
         text = await page.locator("body").inner_text()
-        print("===== 仲裁データ =====")
-        print(text[:10000])
 
         await browser.close()
         return text
@@ -76,12 +102,12 @@ def extract_days(text):
         for x in text.splitlines()
     ]
 
-    date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})")
-    time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-
     schedule = {}
     current_day = None
     current_time = None
+
+    date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})")
+    time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
     for line in lines:
         dm = date_re.search(line)
@@ -101,32 +127,59 @@ def extract_days(text):
         if current_time and current_day:
             if " - " in line and " @ " in line:
                 details = translate(line)
+                details = add_node_mark(details)
+
                 schedule[current_day].append(
                     (current_time, details)
                 )
+
                 current_time = None
 
-    today = datetime.now(JST).date()
+    start = datetime.now(JST).replace(
+        minute=0,
+        second=0,
+        microsecond=0
+    )
+    end = start + timedelta(days=7)
+
     selected = []
 
-    for offset in range(7):
-        target = today + timedelta(days=offset)
-        day = target.strftime("%Y-%m-%d")
+    for day, rows in schedule.items():
+        valid_rows = []
 
-        rows = schedule.get(day, [])
+        for time, mission in rows:
+            slot = datetime.strptime(
+                f"{day} {time}",
+                "%Y-%m-%d %H:%M"
+            ).replace(tzinfo=JST)
 
-        if rows:
-            selected.append((day, rows))
+            if start <= slot < end:
+                valid_rows.append((time, mission))
 
-    print("取得した日付:", list(schedule.keys()))
-    print("投稿する日付:", [day for day, rows in selected])
+        if valid_rows:
+            selected.append((day, valid_rows))
+
+    selected.sort(key=lambda x: x[0])
+
+    total = sum(len(rows) for day, rows in selected)
+
+    print("取得日数:", len(selected))
+    print("取得任务数:", total)
+
+    if total == 0:
+        raise RuntimeError("仲裁データを取得できませんでした。")
 
     return selected
 
 
 def chunk_message(day, rows):
     heading = f"**Warframe 仲裁｜{day}（日本時間）**"
-    lines = [f"`{t}`　{mission}" for t, mission in rows]
+
+    lines = [
+        f"`{time}`　{mission}"
+        for time, mission in rows
+    ]
+
     body = heading + "\n" + "\n".join(lines)
 
     chunks = []
@@ -158,12 +211,6 @@ def post_to_discord(content):
 async def main():
     text = await get_schedule_text()
     days = extract_days(text)
-
-    if not days:
-        raise RuntimeError(
-            "仲裁スケジュールを読み取れませんでした。"
-            "GitHub Actionsのログを確認してください。"
-        )
 
     for day, rows in days:
         for part in chunk_message(day, rows):

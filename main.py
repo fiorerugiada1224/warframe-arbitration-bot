@@ -40,22 +40,38 @@ def extract_days(text):
     for i, line in enumerate(lines):
         dm = date_re.match(line)
         if dm:
-            if current_day and entries:
-                days.append((current_day, entries))
-            current_day = dm.group(1)
-            entries = []
-            current_time = None
-            continue
-
-        tm = time_re.match(line)
-        if tm and current_day:
-            current_time = line
-            continue
-
-        if current_time and current_day and line:
+                    if current_time and current_day and line:
             # Skip labels / UI text; mission rows normally contain " - " and " @ ".
             if " - " in line and " @ " in line:
                 details = line
+
+                translations = {
+                    "防御": "防衛",
+                    "生存": "耐久",
+                    "拦截": "傍受",
+                    "挖掘": "発掘",
+                    "移动防御": "機動防衛",
+                    "歼灭": "掃滅",
+                    "救援": "救出",
+                    "间谍": "潜入",
+                    "破坏": "破壊",
+                    "捕获": "確保",
+                    "地球": "地球",
+                    "金星": "金星",
+                    "水星": "水星",
+                    "火星": "火星",
+                    "木星": "木星",
+                    "土星": "土星",
+                    "天王星": "天王星",
+                    "海王星": "海王星",
+                    "冥王星": "冥王星",
+                    "塞德娜": "セドナ",
+                    "赛德娜": "セドナ",
+                }
+
+                for cn, jp in translations.items():
+                    details = details.replace(cn, jp)
+
                 entries.append((current_time, details))
                 current_time = None
             elif line in ("未评级", "A", "A+", "A-", "S", "C"):

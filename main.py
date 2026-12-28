@@ -23,7 +23,6 @@ NODE_DATA_URL = (
 
 SCHEDULE_HOURS = 168
 
-# ノード名の後につけるマーク
 CIRCLE_NODES = {
     "Terrorem",
     "Munio",
@@ -121,7 +120,7 @@ def download_json(url):
 
 
 # ==========================================
-# ノード情報の整理
+# ノード情報
 # ==========================================
 
 def load_node_data():
@@ -158,7 +157,6 @@ def make_mission(node_id, node_data):
             f"ノード情報が不足しています: {node_id} / {info}"
         )
 
-    # ノード名と惑星名を分ける
     match = re.match(
         r"^(.+?)\s*\((.+?)\)$",
         node_value
@@ -187,7 +185,6 @@ def make_mission(node_id, node_data):
         PLANET_TRANSLATIONS
     )
 
-    # マークは惑星名の後につける
     mark = ""
 
     if node_name in CIRCLE_NODES:
@@ -212,7 +209,6 @@ def get_schedule_data(node_data):
 
     now = datetime.now(JST)
 
-    # 現在の時間の00分に合わせる
     start_time = now.replace(
         minute=0,
         second=0,
@@ -288,7 +284,6 @@ def get_schedule_data(node_data):
 
     print("取得した日付数:", len(dates))
 
-    # 168件そろわなければ公開しない
     if len(rows) != SCHEDULE_HOURS:
         raise RuntimeError(
             "7日分の取得に失敗しました。"
@@ -312,10 +307,10 @@ def create_site(rows):
     os.makedirs("site", exist_ok=True)
 
     data = {
-        "updated_at": datetime.now(
+        "updated": datetime.now(
             JST
-        ).strftime("%Y-%m-%d %H:%M:%S"),
-        "rows": rows,
+        ).strftime("%Y-%m-%d %H:%M"),
+        "schedule": rows,
     }
 
     output_path = "site/schedule.json"

@@ -1,289 +1,327 @@
 
 import os
-import re
 import json
-import asyncio
+import re
+import requests
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from playwright.async_api import async_playwright
 
-SOURCE_URL = "https://arbi.wf.wiki/"
+# ==========================================
+# 設定
+# ==========================================
+
 JST = ZoneInfo("Asia/Tokyo")
 
+ARBITRATION_URL = "https://browse.wf/arbys.txt"
+
+NODE_DATA_URL = (
+    "https://raw.githubusercontent.com/"
+    "WFCD/warframe-worldstate-data/master/data/solNodes.json"
+)
+
+SCHEDULE_HOURS = 168
+
+# ノード名の後につけるマーク
 CIRCLE_NODES = {
-    "Terrorem", "Munio", "Sinai", "Hyf",
-    "Tyana Pass", "Ose", "Helene"
+    "Terrorem",
+    "Munio",
+    "Sinai",
+    "Hyf",
+    "Tyana Pass",
+    "Ose",
+    "Helene",
 }
 
 HEART_NODES = {
-    "Alator", "Cinxia", "Odin", "Oestrus", "Callisto"
+    "Alator",
+    "Cinxia",
+    "Odin",
+    "Oestrus",
+    "Callisto",
 }
 
-TRANSLATIONS = {
-    "拦截": "傍受",
-    "叛逃": "脱出",
-    "防御": "防衛",
-    "生存": "耐久",
-    "挖掘": "発掘",
-    "中断": "分裂",
-    "虚空洪流": "虚空亀裂",
+
+# ==========================================
+# 日本語翻訳
+# ==========================================
+
+MISSION_TRANSLATIONS = {
+    "Interception": "傍受",
+    "Defection": "脱出",
+    "Defense": "防衛",
+    "Survival": "耐久",
+    "Excavation": "発掘",
+    "Disruption": "分裂",
+    "Void Flood": "虚空洪流",
+    "Void Cascade": "虚空カスケード",
+    "Void Armageddon": "虚空アルマゲドン",
+    "Infested Salvage": "感染回収",
+    "Alchemy": "錬金術",
+}
+
+FACTION_TRANSLATIONS = {
     "Grineer": "グリニア",
-    "Infestation": "感染体",
+    "Infested": "感染体",
     "Corpus": "コーパス",
-    "奥罗金": "オロキン",
-    "谷神星": "セレス",
-    "火卫一": "フォボス",
-    "火卫二": "ダイモス",
-    "欧罗巴": "エウロパ",
-    "死之阋神星": "エリス",
-    "扎里曼号": "ザリマン",
-    "赛德娜": "セドナ",
-    "塞德娜": "セドナ",
-    "虚空": "Void",
-    "月球": "ルア",
-    "冥王星": "冥王星",
-    "海王星": "海王星",
-    "天王星": "天王星",
-    "土星": "土星",
-    "木星": "木星",
-    "金星": "金星",
-    "地球": "地球",
-    "水星": "水星",
-    "火星": "火星",
-    "光理塔": "Mithra",
-    "阿尼塔": "Ani",
-    "永视弧域": "Everview Arc",
+    "Orokin": "オロキン",
+    "The Murmur": "壁の中の者",
+    "Sentient": "センティエント",
+}
+
+PLANET_TRANSLATIONS = {
+    "Mercury": "水星",
+    "Venus": "金星",
+    "Earth": "地球",
+    "Mars": "火星",
+    "Phobos": "フォボス",
+    "Deimos": "ダイモス",
+    "Ceres": "セレス",
+    "Jupiter": "木星",
+    "Europa": "エウロパ",
+    "Saturn": "土星",
+    "Uranus": "天王星",
+    "Neptune": "海王星",
+    "Pluto": "冥王星",
+    "Sedna": "セドナ",
+    "Eris": "エリス",
+    "Lua": "ルア",
+    "Void": "Void",
+    "Zariman": "ザリマン",
 }
 
 
-def translate(text):
-    for original, japanese in TRANSLATIONS.items():
-        text = text.replace(original, japanese)
-    return text
+# ==========================================
+# データ取得
+# ==========================================
+
+def download_text(url):
+    response = requests.get(
+        url,
+        timeout=60,
+        headers={
+            "User-Agent": "Warframe-Arbitration-Bot"
+        }
+    )
+    response.raise_for_status()
+    return response.text
 
 
-def add_node_mark(text):
-    match = re.search(
-        r"@\s*([^,，]+)[,，]\s*([^,，]+)",
-        text
+def download_json(url):
+    response = requests.get(
+        url,
+        timeout=60,
+        headers={
+            "User-Agent": "Warframe-Arbitration-Bot"
+        }
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+# ==========================================
+# ノード情報の整理
+# ==========================================
+
+def load_node_data():
+    print("ノード情報を取得しています...")
+
+    data = download_json(NODE_DATA_URL)
+
+    if not isinstance(data, dict):
+        raise RuntimeError("ノード情報の形式が正しくありません。")
+
+    print("取得したノード情報:", len(data))
+
+    return data
+
+
+def translate(value, dictionary):
+    return dictionary.get(value, value)
+
+
+def make_mission(node_id, node_data):
+    if node_id not in node_data:
+        raise RuntimeError(
+            f"ノード情報が見つかりません: {node_id}"
+        )
+
+    info = node_data[node_id]
+
+    node_value = info.get("value", "")
+    mission_type = info.get("type", "")
+    faction = info.get("enemy", "")
+
+    if not node_value or not mission_type or not faction:
+        raise RuntimeError(
+            f"ノード情報が不足しています: {node_id} / {info}"
+        )
+
+    # ノード名と惑星名を分ける
+    match = re.match(
+        r"^(.+?)\s*\((.+?)\)$",
+        node_value
     )
 
     if not match:
-        return text
+        raise RuntimeError(
+            f"ノード名・惑星名を読み取れません: {node_id} / {node_value}"
+        )
 
-    node = match.group(1).strip()
+    node_name = match.group(1).strip()
+    planet_name = match.group(2).strip()
 
-    if node in CIRCLE_NODES:
+    mission_jp = translate(
+        mission_type,
+        MISSION_TRANSLATIONS
+    )
+
+    faction_jp = translate(
+        faction,
+        FACTION_TRANSLATIONS
+    )
+
+    planet_jp = translate(
+        planet_name,
+        PLANET_TRANSLATIONS
+    )
+
+    # マークは惑星名の後につける
+    mark = ""
+
+    if node_name in CIRCLE_NODES:
         mark = " ⭕️"
-    elif node in HEART_NODES:
+    elif node_name in HEART_NODES:
         mark = " ♥️"
-    else:
-        return text
 
     return (
-        text[:match.end(2)]
-        + mark
-        + text[match.end(2):]
+        f"{mission_jp} - {faction_jp} "
+        f"@ {node_name}, {planet_jp}{mark}"
     )
 
 
-async def get_schedule_data():
-    async with async_playwright() as p:
-        browser = await p.chromium.launch()
+# ==========================================
+# 仲裁スケジュール取得
+# ==========================================
 
-        page = await browser.new_page(
-            locale="zh-CN",
-            timezone_id="Asia/Tokyo",
-            viewport={"width": 1440, "height": 1000}
-        )
+def get_schedule_data(node_data):
+    print("仲裁スケジュールを取得しています...")
 
-        await page.goto(
-            SOURCE_URL,
-            wait_until="domcontentloaded",
-            timeout=90000
-        )
+    text = download_text(ARBITRATION_URL)
 
-        await page.wait_for_timeout(5000)
+    now = datetime.now(JST)
 
-        # 7日表示に切り替える
-        seven_day_button = page.get_by_text(
-            "7天",
-            exact=True
-        ).first
-
-        await seven_day_button.click(timeout=15000)
-
-        await page.wait_for_timeout(5000)
-
-        # 7日分の予定を含む行をDOMから取得
-        records = await page.evaluate("""
-        () => {
-            const elements = Array.from(
-                document.querySelectorAll("body *")
-            );
-
-            const candidates = [];
-
-            for (const el of elements) {
-                const text = (el.innerText || "")
-                    .replace(/\\s+/g, " ")
-                    .trim();
-
-                if (
-                    text.length > 10 &&
-                    text.length < 300 &&
-                    /(?:[01]?\\d|2[0-3]):[0-5]\\d/.test(text) &&
-                    text.includes("@") &&
-                    text.includes("-")
-                ) {
-                    candidates.push({
-                        text: text,
-                        order: elements.indexOf(el)
-                    });
-                }
-            }
-
-            // 小さい要素を優先して重複を除く
-            candidates.sort(
-                (a, b) => a.text.length - b.text.length
-            );
-
-            const result = [];
-            const seen = new Set();
-
-            for (const item of candidates) {
-                const key = item.text;
-
-                if (!seen.has(key)) {
-                    seen.add(key);
-                    result.push(item);
-                }
-            }
-
-            // DOM上の並び順に戻す
-            result.sort((a, b) => a.order - b.order);
-
-            return {
-                records: result.map(x => x.text),
-                body: document.body.innerText
-            };
-        }
-        """)
-
-        await browser.close()
-
-        print("7日表示への切り替え後に取得した行数:",
-              len(records["records"]))
-
-        return records
-
-
-def extract_schedule(data):
-    raw_records = data["records"]
-    body = data["body"]
-
-    date_match = re.search(
-        r"(20\d{2})-(\d{2})-(\d{2})",
-        body
+    # 現在の時間の00分に合わせる
+    start_time = now.replace(
+        minute=0,
+        second=0,
+        microsecond=0
     )
 
-    if not date_match:
-        raise RuntimeError("開始日を取得できませんでした。")
+    end_time = start_time + timedelta(
+        hours=SCHEDULE_HOURS
+    )
 
-    current_date = datetime(
-        int(date_match.group(1)),
-        int(date_match.group(2)),
-        int(date_match.group(3))
-    ).date()
+    start_timestamp = int(start_time.timestamp())
+    end_timestamp = int(end_time.timestamp())
+
+    print("取得開始:", start_time)
+    print("取得終了:", end_time)
 
     rows = []
-    previous_minutes = None
 
-    for raw in raw_records:
-        text = re.sub(r"\s+", " ", raw).strip()
+    for line in text.splitlines():
+        line = line.strip()
 
-        time_match = re.search(
-            r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)",
-            text
-        )
-
-        mission_match = re.search(
-            r"([^@]+-\s*.+?@\s*.+)",
-            text
-        )
-
-        if not time_match or not mission_match:
+        if not line:
             continue
 
-        hour = int(time_match.group(1))
-        minute = int(time_match.group(2))
-        time_value = f"{hour:02d}:{minute:02d}"
+        parts = line.split(",", 1)
 
-        minutes = hour * 60 + minute
+        if len(parts) != 2:
+            continue
 
-        # 23時から0時に変わったら翌日
-        if (
-            previous_minutes is not None
-            and minutes < previous_minutes
+        try:
+            timestamp = int(parts[0])
+        except ValueError:
+            continue
+
+        node_id = parts[1].strip()
+
+        if not (
+            start_timestamp
+            <= timestamp
+            < end_timestamp
         ):
-            current_date += timedelta(days=1)
+            continue
 
-        previous_minutes = minutes
+        date_time = datetime.fromtimestamp(
+            timestamp,
+            JST
+        )
 
-        mission = mission_match.group(1).strip()
-        mission = translate(mission)
-        mission = add_node_mark(mission)
+        mission = make_mission(
+            node_id,
+            node_data
+        )
 
         rows.append({
-            "date": current_date.strftime("%Y-%m-%d"),
-            "time": time_value,
-            "mission": mission
+            "date": date_time.strftime("%Y-%m-%d"),
+            "time": date_time.strftime("%H:%M"),
+            "mission": mission,
         })
 
-    # 同じ予定の重複を除く
-    unique = {}
-
-    for row in rows:
-        key = (row["date"], row["time"])
-        unique[key] = row
-
-    rows = sorted(
-        unique.values(),
-        key=lambda x: (x["date"], x["time"])
+    rows.sort(
+        key=lambda row: (
+            row["date"],
+            row["time"]
+        )
     )
 
-    dates = sorted(set(row["date"] for row in rows))
-
-    print("取得した日付数:", len(dates))
     print("取得した予定数:", len(rows))
 
-    for row in rows[:10]:
-        print(row)
+    dates = sorted({
+        row["date"]
+        for row in rows
+    })
 
-    if len(rows) != 168 or len(dates) < 7:
+    print("取得した日付数:", len(dates))
+
+    # 168件そろわなければ公開しない
+    if len(rows) != SCHEDULE_HOURS:
         raise RuntimeError(
             "7日分の取得に失敗しました。"
-            f"取得件数: {len(rows)}、"
-            f"取得日数: {len(dates)}。"
-            "不完全な予定は公開しません。"
+            f"取得件数: {len(rows)}件。"
+            "168件そろっていないため公開しません。"
+        )
+
+    if len(dates) < 7:
+        raise RuntimeError(
+            f"日付数が不足しています: {len(dates)}日"
         )
 
     return rows
 
 
+# ==========================================
+# Webサイト用データ作成
+# ==========================================
+
 def create_site(rows):
     os.makedirs("site", exist_ok=True)
 
     data = {
-        "updated": datetime.now(JST).strftime(
-            "%Y-%m-%d %H:%M"
-        ),
-        "schedule": rows
+        "updated_at": datetime.now(
+            JST
+        ).strftime("%Y-%m-%d %H:%M:%S"),
+        "rows": rows,
     }
 
+    output_path = "site/schedule.json"
+
     with open(
-        "site/schedule.json",
+        output_path,
         "w",
         encoding="utf-8"
     ) as file:
@@ -294,15 +332,24 @@ def create_site(rows):
             indent=2
         )
 
-    print("サイト用データを作成しました。")
+    print("サイト用データを保存しました:", output_path)
 
+
+# ==========================================
+# メイン処理
+# ==========================================
 
 def main():
-    data = asyncio.run(get_schedule_data())
-    rows = extract_schedule(data)
+    print("Warframe 仲裁スケジュール取得開始")
+
+    node_data = load_node_data()
+
+    rows = get_schedule_data(node_data)
+
     create_site(rows)
 
-    print("仲裁スケジュールの作成が完了しました。")
+    print("正常に完了しました！")
+    print("取得予定数:", len(rows))
 
 
 if __name__ == "__main__":

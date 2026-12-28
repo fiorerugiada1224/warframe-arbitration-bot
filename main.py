@@ -2,7 +2,7 @@
 import os
 import re
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
@@ -12,10 +12,7 @@ SOURCE_URL = "https://arbi.wf.wiki/"
 WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
 JST = ZoneInfo("Asia/Tokyo")
 
-
-# 中国語・英語から日本語への変換
 TRANSLATIONS = {
-    # ミッション
     "虚空洪流": "VOID洪流",
     "拦截": "傍受",
     "叛逃": "脱出",
@@ -23,14 +20,10 @@ TRANSLATIONS = {
     "生存": "耐久",
     "挖掘": "発掘",
     "中断": "分裂",
-
-    # 敵勢力
     "Grineer": "グリニア",
     "Infestation": "感染体",
     "Corpus": "コーパス",
     "奥罗金": "オロキン",
-
-    # 惑星
     "谷神星": "セレス",
     "火卫一": "フォボス",
     "火卫二": "ダイモス",
@@ -68,8 +61,10 @@ async def get_schedule_text():
             timeout=60000
         )
 
+        await page.wait_for_timeout(3000)
         text = await page.locator("body").inner_text()
-        print(text[:5000])
+        print("===== 仲裁データ =====")
+        print(text[:10000])
 
         await browser.close()
         return text
@@ -81,75 +76,57 @@ def extract_days(text):
         for x in text.splitlines()
     ]
 
-    days = []
-    current_day = None
-    current_time = None
-    entries = []
-
-    date_re = re.compile(r"^(20\d{2}-\d{2}-\d{2})")
+    date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})")
     time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
-    for line in lines:
+    schedule = {}
+    current_day = None
+    current_time = None
 
-        # 日付を見つけたとき
-        dm = date_re.match(line)
+    for line in lines:
+        dm = date_re.search(line)
 
         if dm:
-            if current_day and entries:
-                days.append((current_day, entries))
-
             current_day = dm.group(1)
-            entries = []
+            schedule.setdefault(current_day, [])
             current_time = None
             continue
 
-        # 時刻を見つけたとき
         tm = time_re.match(line)
 
         if tm and current_day:
             current_time = line
             continue
 
-        # ミッション情報を読み取る
-        if current_time and current_day and line:
-
+        if current_time and current_day:
             if " - " in line and " @ " in line:
                 details = translate(line)
-
-                entries.append((current_time, details))
+                schedule[current_day].append(
+                    (current_time, details)
+                )
                 current_time = None
-
-            elif line in ("未评级", "A", "A+", "A-", "S", "C"):
-                continue
-
-    if current_day and entries:
-        days.append((current_day, entries))
 
     today = datetime.now(JST).date()
     selected = []
 
-    for day, rows in days:
-        try:
-            d = datetime.strptime(day, "%Y-%m-%d").date()
-        except ValueError:
-            continue
+    for offset in range(7):
+        target = today + timedelta(days=offset)
+        day = target.strftime("%Y-%m-%d")
 
-        delta = (d - today).days
+        rows = schedule.get(day, [])
 
-        if 0 <= delta < 7:
+        if rows:
             selected.append((day, rows))
+
+    print("取得した日付:", list(schedule.keys()))
+    print("投稿する日付:", [day for day, rows in selected])
 
     return selected
 
 
 def chunk_message(day, rows):
     heading = f"**Warframe 仲裁｜{day}（日本時間）**"
-
-    lines = [
-        f"`{t}`　{mission}"
-        for t, mission in rows
-    ]
-
+    lines = [f"`{t}`　{mission}" for t, mission in rows]
     body = heading + "\n" + "\n".join(lines)
 
     chunks = []
@@ -175,7 +152,6 @@ def post_to_discord(content):
         json={"content": content},
         timeout=30
     )
-
     response.raise_for_status()
 
 
@@ -186,13 +162,12 @@ async def main():
     if not days:
         raise RuntimeError(
             "仲裁スケジュールを読み取れませんでした。"
+            "GitHub Actionsのログを確認してください。"
         )
 
     for day, rows in days:
         for part in chunk_message(day, rows):
             post_to_discord(part)
-
-    post_to_discord(f"情報元: {SOURCE_URL}")
 
 
 if __name__ == "__main__":

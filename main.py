@@ -2,7 +2,6 @@
 import os
 import re
 import asyncio
-from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
@@ -22,17 +21,27 @@ HEART_NODES = {
 }
 
 TRANSLATIONS = {
-    "虚空洪流": "VOID洪流",
+    # ミッション名
+    "虚空洪流": "虚空亀裂",
     "拦截": "傍受",
     "叛逃": "脱出",
     "防御": "防衛",
     "生存": "耐久",
     "挖掘": "発掘",
     "中断": "分裂",
+
+    # 敵勢力
     "Grineer": "グリニア",
     "Infestation": "感染体",
     "Corpus": "コーパス",
     "奥罗金": "オロキン",
+
+    # ノード名
+    "光理塔": "Mithra",
+    "阿尼塔": "Ani",
+    "永视弧域": "Everview Arc",
+
+    # 惑星名
     "谷神星": "セレス",
     "火卫一": "フォボス",
     "火卫二": "ダイモス",
@@ -41,7 +50,10 @@ TRANSLATIONS = {
     "扎里曼号": "ザリマン",
     "赛德娜": "セドナ",
     "塞德娜": "セドナ",
-    "虚空": "VOID",
+    "月球": "ルア",
+    "地球": "地球",
+    "冥王星": "冥王星",
+    "虚空": "Void",
 }
 
 
@@ -52,7 +64,7 @@ def translate(text):
 
 
 def add_node_mark(text):
-    match = re.search(r"@\s*([^,]+)", text)
+    match = re.search(r"@\s*([^,]+),\s*([^,]+)", text)
 
     if not match:
         return text
@@ -60,19 +72,20 @@ def add_node_mark(text):
     node = match.group(1).strip()
 
     if node in CIRCLE_NODES:
-        mark = " ○"
+        mark = " ⭕️"
     elif node in HEART_NODES:
         mark = " ♥️"
     else:
         return text
 
-    start, end = match.span(1)
-    return text[:end] + mark + text[end:]
+    # 惑星名の後ろにマークを追加
+    return text[:match.end(2)] + mark + text[match.end(2):]
 
 
 async def get_schedule_text():
     async with async_playwright() as p:
         browser = await p.chromium.launch()
+
         page = await browser.new_page(
             locale="ja-JP",
             timezone_id="Asia/Tokyo"
@@ -90,9 +103,11 @@ async def get_schedule_text():
         )
 
         await page.wait_for_timeout(3000)
+
         text = await page.locator("body").inner_text()
 
         await browser.close()
+
         return text
 
 
@@ -106,11 +121,11 @@ def extract_days(text):
     current_day = None
     current_time = None
 
-    date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})")
+    date_re = re.compile(r"^(20\d{2}-\d{2}-\d{2})")
     time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
     for line in lines:
-        dm = date_re.search(line)
+        dm = date_re.match(line)
 
         if dm:
             current_day = dm.group(1)
@@ -135,41 +150,35 @@ def extract_days(text):
 
                 current_time = None
 
-    start = datetime.now(JST).replace(
-        minute=0,
-        second=0,
-        microsecond=0
+    all_rows = []
+
+    for day in sorted(schedule.keys()):
+        for time, mission in schedule[day]:
+            all_rows.append((day, time, mission))
+
+    print("取得した日付:", len(schedule))
+    print("取得した予定数:", len(all_rows))
+
+    if len(all_rows) < 168:
+        raise RuntimeError(
+            f"予定が168件ありません。取得件数: {len(all_rows)}"
+        )
+
+    weekly_rows = all_rows[:168]
+
+    selected = {}
+
+    for day, time, mission in weekly_rows:
+        selected.setdefault(day, [])
+        selected[day].append((time, mission))
+
+    print("投稿する日付:", list(selected.keys()))
+    print(
+        "投稿する予定数:",
+        sum(len(v) for v in selected.values())
     )
-    end = start + timedelta(days=7)
 
-    selected = []
-
-    for day, rows in schedule.items():
-        valid_rows = []
-
-        for time, mission in rows:
-            slot = datetime.strptime(
-                f"{day} {time}",
-                "%Y-%m-%d %H:%M"
-            ).replace(tzinfo=JST)
-
-            if start <= slot < end:
-                valid_rows.append((time, mission))
-
-        if valid_rows:
-            selected.append((day, valid_rows))
-
-    selected.sort(key=lambda x: x[0])
-
-    total = sum(len(rows) for day, rows in selected)
-
-    print("取得日数:", len(selected))
-    print("取得任务数:", total)
-
-    if total == 0:
-        raise RuntimeError("仲裁データを取得できませんでした。")
-
-    return selected
+    return list(selected.items())
 
 
 def chunk_message(day, rows):
@@ -205,11 +214,13 @@ def post_to_discord(content):
         json={"content": content},
         timeout=30
     )
+
     response.raise_for_status()
 
 
 async def main():
     text = await get_schedule_text()
+
     days = extract_days(text)
 
     for day, rows in days:

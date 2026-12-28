@@ -6,27 +6,44 @@ import requests
 
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from collections import defaultdict
+
+# ==========================================
+# 設定
+# ==========================================
 
 JST = ZoneInfo("Asia/Tokyo")
 
 ARBITRATION_URL = "https://browse.wf/arbys.txt"
+
 NODE_DATA_URL = (
     "https://raw.githubusercontent.com/"
     "WFCD/warframe-worldstate-data/master/data/solNodes.json"
 )
 
 SCHEDULE_HOURS = 168
-DISCORD_API = "https://discord.com/api/v10"
 
 CIRCLE_NODES = {
-    "Terrorem", "Munio", "Sinai", "Hyf",
-    "Tyana Pass", "Ose", "Helene",
+    "Terrorem",
+    "Munio",
+    "Sinai",
+    "Hyf",
+    "Tyana Pass",
+    "Ose",
+    "Helene",
 }
 
 HEART_NODES = {
-    "Alator", "Cinxia", "Odin", "Oestrus", "Callisto",
+    "Alator",
+    "Cinxia",
+    "Odin",
+    "Oestrus",
+    "Callisto",
+    "Io",
 }
+
+# ==========================================
+# 日本語翻訳
+# ==========================================
 
 MISSION_TRANSLATIONS = {
     "Interception": "傍受",
@@ -72,6 +89,9 @@ PLANET_TRANSLATIONS = {
     "Zariman": "ザリマン",
 }
 
+# ==========================================
+# データ取得
+# ==========================================
 
 def download_text(url):
     response = requests.get(
@@ -92,6 +112,10 @@ def download_json(url):
     response.raise_for_status()
     return response.json()
 
+
+# ==========================================
+# ノード情報
+# ==========================================
 
 def load_node_data():
     print("ノード情報を取得しています...")
@@ -119,9 +143,7 @@ def make_mission(node_id, node_data):
     faction = info.get("enemy", "")
 
     if not node_value or not mission_type or not faction:
-        raise RuntimeError(
-            f"ノード情報が不足しています: {node_id} / {info}"
-        )
+        raise RuntimeError(f"ノード情報が不足しています: {node_id}")
 
     match = re.match(r"^(.+?)\s*\((.+?)\)$", node_value)
 
@@ -140,29 +162,42 @@ def make_mission(node_id, node_data):
     mark = ""
 
     if node_name in CIRCLE_NODES:
-        mark = " ⭕️"
+        mark = "⭕️"
     elif node_name in HEART_NODES:
-        mark = " ♥️"
+        mark = "♥️"
 
-    return (
+    mission = (
         f"{mission_jp} - {faction_jp} "
-        f"@ {node_name}, {planet_jp}{mark}"
+        f"@ {node_name}, {planet_jp}"
     )
 
+    return mission, mark
+
+
+# ==========================================
+# 仲裁スケジュール取得
+# ==========================================
 
 def get_schedule_data(node_data):
     print("仲裁スケジュールを取得しています...")
 
     text = download_text(ARBITRATION_URL)
+
     now = datetime.now(JST)
 
     start_time = now.replace(
-        minute=0, second=0, microsecond=0
+        minute=0,
+        second=0,
+        microsecond=0
     )
+
     end_time = start_time + timedelta(hours=SCHEDULE_HOURS)
 
     start_timestamp = int(start_time.timestamp())
     end_timestamp = int(end_time.timestamp())
+
+    print("取得開始:", start_time)
+    print("取得終了:", end_time)
 
     rows = []
 
@@ -184,24 +219,37 @@ def get_schedule_data(node_data):
 
         node_id = parts[1].strip()
 
-        if not start_timestamp <= timestamp < end_timestamp:
+        if not (start_timestamp <= timestamp < end_timestamp):
             continue
 
         date_time = datetime.fromtimestamp(timestamp, JST)
 
-        mission = make_mission(node_id, node_data)
+        mission, mark = make_mission(node_id, node_data)
+
+        time_text = date_time.strftime("%H:%M")
+
+        if mark:
+            time_text += f" {mark}"
 
         rows.append({
             "date": date_time.strftime("%Y-%m-%d"),
-            "time": date_time.strftime("%H:%M"),
+            "time": time_text,
             "mission": mission,
         })
 
-    rows.sort(key=lambda row: (row["date"], row["time"]))
+    rows.sort(
+        key=lambda row: (
+            row["date"],
+            row["time"]
+        )
+    )
 
     print("取得した予定数:", len(rows))
 
-    dates = sorted({row["date"] for row in rows})
+    dates = sorted({
+        row["date"]
+        for row in rows
+    })
 
     print("取得した日付数:", len(dates))
 
@@ -213,10 +261,16 @@ def get_schedule_data(node_data):
         )
 
     if len(dates) < 7:
-        raise RuntimeError(f"日付数が不足しています: {len(dates)}日")
+        raise RuntimeError(
+            f"日付数が不足しています: {len(dates)}日"
+        )
 
     return rows
 
+
+# ==========================================
+# Webサイト用データ作成
+# ==========================================
 
 def create_site(rows):
     os.makedirs("site", exist_ok=True)
@@ -229,34 +283,19 @@ def create_site(rows):
     output_path = "site/schedule.json"
 
     with open(output_path, "w", encoding="utf-8") as file:
-        json.dump(data, file, ensure_ascii=False, indent=2)
+        json.dump(
+            data,
+            file,
+            ensure_ascii=False,
+            indent=2
+        )
 
     print("サイト用データを保存しました:", output_path)
 
 
-def discord_request(method, endpoint, token, payload):
-    response = requests.request(
-        method,
-        f"{DISCORD_API}{endpoint}",
-        headers={
-            "Authorization": f"Bot {token}",
-            "Content-Type": "application/json",
-        },
-        json=payload,
-        timeout=30,
-    )
-
-    if not response.ok:
-        raise RuntimeError(
-            f"Discord APIエラー: {response.status_code} "
-            f"{response.text[:1000]}"
-        )
-
-    if response.text:
-        return response.json()
-
-    return {}
-
+# ==========================================
+# Discord投稿
+# ==========================================
 
 def post_discord_thread(rows):
     token = os.environ.get("DISCORD_BOT_TOKEN")
@@ -264,81 +303,72 @@ def post_discord_thread(rows):
 
     if not token or not channel_id:
         raise RuntimeError(
-            "DISCORD_BOT_TOKEN または DISCORD_CHANNEL_ID が未設定です。"
+            "DISCORD_BOT_TOKEN または DISCORD_CHANNEL_ID がありません。"
         )
 
-    dates = sorted({row["date"] for row in rows})
+    api = "https://discord.com/api/v10"
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Content-Type": "application/json",
+    }
 
-    first_date = datetime.strptime(dates[0], "%Y-%m-%d")
-    last_date = datetime.strptime(dates[-1], "%Y-%m-%d")
-
-    updated = datetime.now(JST).strftime("%Y-%m-%d %H:%M")
-
-    # 親メッセージを投稿
-    parent = discord_request(
-        "POST",
-        f"/channels/{channel_id}/messages",
-        token,
-        {
-            "content": (
-                "📅 **Warframe 仲裁スケジュール**\n"
-                f"週間予定｜日本時間\n"
-                f"期間：{first_date:%Y/%m/%d} ～ {last_date:%Y/%m/%d}\n"
-                f"最終更新：{updated}\n\n"
-                "👇 日ごとの予定はこのスレッドにまとめています。"
-            )
+    # 親メッセージ
+    parent_response = requests.post(
+        f"{api}/channels/{channel_id}/messages",
+        headers=headers,
+        json={
+            "content": "📅 **Warframe 仲裁｜週間予定**\n日本時間・7日分"
         },
+        timeout=30
     )
+    parent_response.raise_for_status()
 
-    parent_id = parent["id"]
+    parent_id = parent_response.json()["id"]
 
-    # 親メッセージから公開スレッドを作成
-    thread = discord_request(
-        "POST",
-        f"/channels/{channel_id}/messages/{parent_id}/threads",
-        token,
-        {
-            "name": f"仲裁予定 {first_date:%m/%d}～{last_date:%m/%d}",
+    # スレッド作成
+    thread_response = requests.post(
+        f"{api}/channels/{channel_id}/messages/{parent_id}/threads",
+        headers=headers,
+        json={
+            "name": "Warframe 仲裁スケジュール",
             "auto_archive_duration": 1440,
         },
+        timeout=30
     )
+    thread_response.raise_for_status()
 
-    thread_id = thread["id"]
+    thread_id = thread_response.json()["id"]
 
-    grouped = defaultdict(list)
+    # 日付ごとに投稿
+    grouped = {}
 
     for row in rows:
-        grouped[row["date"]].append(row)
+        grouped.setdefault(row["date"], []).append(row)
 
-    weekdays = ["月", "火", "水", "木", "金", "土", "日"]
-
-    # 1日ずつスレッドに投稿
-    for date in dates:
-        date_obj = datetime.strptime(date, "%Y-%m-%d")
-        weekday = weekdays[date_obj.weekday()]
-
-        lines = [
-            f"**📅 {date_obj:%Y年%m月%d日}（{weekday}）**"
-        ]
+    for date in sorted(grouped):
+        lines = [f"**📅 {date}**"]
 
         for row in grouped[date]:
             lines.append(
                 f"`{row['time']}`　{row['mission']}"
             )
 
-        content = "\n".join(lines)
+        message = "\n".join(lines)
 
-        discord_request(
-            "POST",
-            f"/channels/{thread_id}/messages",
-            token,
-            {"content": content},
+        response = requests.post(
+            f"{api}/channels/{thread_id}/messages",
+            headers=headers,
+            json={"content": message},
+            timeout=30
         )
+        response.raise_for_status()
 
-        print(f"Discord投稿完了: {date}")
+    print("Discordへのスレッド投稿が完了しました。")
 
-    print("Discordスレッド投稿が完了しました！")
 
+# ==========================================
+# メイン処理
+# ==========================================
 
 def main():
     print("Warframe 仲裁スケジュール取得開始")
@@ -346,10 +376,7 @@ def main():
     node_data = load_node_data()
     rows = get_schedule_data(node_data)
 
-    # Webサイト用データ
     create_site(rows)
-
-    # Discordスレッド投稿
     post_discord_thread(rows)
 
     print("正常に完了しました！")

@@ -6,83 +6,86 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Warframe 仲裁スケジュール</title>
 <style>
-:root {
-  color-scheme: dark;
-  --bg: #10131b;
-  --panel: #1a2030;
-  --line: #30394d;
-  --text: #f2f4fa;
-  --muted: #aab4c8;
-  --accent: #a9b8ff;
-}
 * { box-sizing: border-box; }
+
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: system-ui, -apple-system, sans-serif;
+  background: #10131b;
+  color: #f2f4fa;
+  font-family: system-ui, sans-serif;
 }
+
 header {
-  padding: 28px 18px 22px;
+  padding: 28px 18px;
   background: linear-gradient(135deg, #252d49, #151a29);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid #30394d;
 }
+
 main {
-  width: min(760px, 100%);
+  max-width: 760px;
   margin: auto;
-  padding: 18px 14px 50px;
+  padding: 18px 14px 40px;
 }
+
 h1 {
   margin: 0;
   font-size: 24px;
 }
+
 .subtitle {
   margin-top: 8px;
-  color: var(--muted);
+  color: #aab4c8;
   font-size: 13px;
 }
+
 .day {
   margin: 18px 0;
   padding: 15px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: #1a2030;
+  border: 1px solid #30394d;
   border-radius: 14px;
 }
+
 .day h2 {
   margin: 0 0 12px;
   font-size: 17px;
-  color: var(--accent);
+  color: #a9b8ff;
 }
+
 .entry {
   display: grid;
   grid-template-columns: 58px 1fr;
   gap: 10px;
   padding: 11px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid #30394d;
   line-height: 1.6;
   font-size: 14px;
 }
+
 .time {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-weight: bold;
   color: #d5dcff;
 }
+
 .mission {
   overflow-wrap: anywhere;
 }
+
 .status {
-  color: var(--muted);
+  color: #aab4c8;
   padding: 30px 5px;
   text-align: center;
 }
+
 footer {
   text-align: center;
-  color: var(--muted);
+  color: #aab4c8;
   font-size: 12px;
-  padding: 10px 0 30px;
+  padding: 20px;
 }
 </style>
 </head>
+
 <body>
 <header>
   <main>
@@ -93,7 +96,9 @@ footer {
 </header>
 
 <main>
-  <div id="schedule" class="status">予定を読み込んでいます...</div>
+  <div id="schedule" class="status">
+    予定を読み込んでいます...
+  </div>
 </main>
 
 <footer>Warframe Arbitration Schedule</footer>
@@ -104,7 +109,7 @@ async function loadSchedule() {
 
   try {
     const response = await fetch(
-      "./schedule.json? t=" + Date.now()
+      "./schedule.json?t=" + Date.now()
     );
 
     if (!response.ok) {
@@ -122,6 +127,7 @@ async function loadSchedule() {
       if (!grouped[item.date]) {
         grouped[item.date] = [];
       }
+
       grouped[item.date].push(item);
     }
 
@@ -161,7 +167,7 @@ async function loadSchedule() {
 
   } catch (error) {
     container.textContent =
-      "予定を読み込めませんでした。少し時間をおいて再読み込みしてください。";
+      "予定を読み込めませんでした。再読み込みしてください。";
     console.error(error);
   }
 }

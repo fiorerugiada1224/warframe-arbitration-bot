@@ -2,6 +2,7 @@
 import os
 import json
 import re
+import time
 import requests
 
 from datetime import datetime, timedelta
@@ -21,24 +22,16 @@ NODE_DATA_URL = (
 )
 
 SCHEDULE_HOURS = 168
+MAX_RETRIES = 8
 
 CIRCLE_NODES = {
-    "Terrorem",
-    "Munio",
-    "Sinai",
-    "Hyf",
-    "Tyana Pass",
-    "Ose",
-    "Helene",
+    "Terrorem", "Munio", "Sinai", "Hyf",
+    "Tyana Pass", "Ose", "Helene",
 }
 
 HEART_NODES = {
-    "Alator",
-    "Cinxia",
-    "Odin",
-    "Oestrus",
-    "Callisto",
-    "Io",
+    "Alator", "Cinxia", "Odin",
+    "Oestrus", "Callisto", "Io",
 }
 
 # ==========================================
@@ -294,38 +287,115 @@ def create_site(rows):
 
 
 # ==========================================
-# Discord投稿（複数サーバー対応）
+# Discord API・自動リトライ
 # ==========================================
 
-def post_discord_to_channel(api, headers, channel_id, rows):
-    print(f"Discord投稿開始: チャンネル {channel_id}")
+def discord_request(method, url, headers, payload=None):
+    for attempt in range(MAX_RETRIES):
+        try:
+            response = requests.request(
+                method,
+                url,
+                headers=headers,
+                json=payload,
+                timeout=60
+            )
+        except requests.RequestException:
+            if attempt == MAX_RETRIES - 1:
+                raise
+
+            wait = min(5 * (attempt + 1), 60)
+            print(f"通信エラー。{wait}秒待機します。")
+            time.sleep(wait)
+            continue
+
+        if response.status_code == 429:
+            try:
+                retry_after = float(
+                    response.json().get("retry_after", 5)
+                )
+            except (ValueError, TypeError):
+                retry_after = 5
+
+            wait = max(retry_after, 1) + 1
+
+            print(
+                f"Discord制限中。{wait:.1f}秒待機 "
+                f"({attempt + 1}/{MAX_RETRIES})"
+            )
+
+            time.sleep(wait)
+            continue
+
+        if response.status_code in (500, 502, 503, 504):
+            if attempt == MAX_RETRIES - 1:
+                response.raise_for_status()
+
+            wait = min(5 * (attempt + 1), 60)
+            print(f"Discordサーバーエラー。{wait}秒待機")
+            time.sleep(wait)
+            continue
+
+        response.raise_for_status()
+
+        if response.content:
+            return response.json()
+
+        return {}
+
+    raise RuntimeError("Discordへの再試行回数を超えました。")
+
+
+# ==========================================
+# Discord投稿
+# 2つ目のサーバー専用
+# ==========================================
+
+def post_discord_thread(rows):
+    token = os.environ.get("DISCORD_BOT_TOKEN")
+    channel_id = os.environ.get("DISCORD_CHANNEL_ID_2")
+
+    if not token:
+        raise RuntimeError("DISCORD_BOT_TOKEN がありません。")
+
+    if not channel_id:
+        raise RuntimeError("DISCORD_CHANNEL_ID_2 がありません。")
+
+    channel_id = channel_id.strip()
+
+    api = "https://discord.com/api/v10"
+
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Content-Type": "application/json",
+    }
+
+    print("2つ目のサーバーへの投稿を開始します。")
 
     # 親メッセージ
-    parent_response = requests.post(
+    parent = discord_request(
+        "POST",
         f"{api}/channels/{channel_id}/messages",
-        headers=headers,
-        json={
+        headers,
+        {
             "content": "📅 **Warframe 仲裁｜週間予定**\n日本時間・7日分"
-        },
-        timeout=30
+        }
     )
-    parent_response.raise_for_status()
 
-    parent_id = parent_response.json()["id"]
+    parent_id = parent["id"]
 
     # スレッド作成
-    thread_response = requests.post(
+    thread = discord_request(
+        "POST",
         f"{api}/channels/{channel_id}/messages/{parent_id}/threads",
-        headers=headers,
-        json={
+        headers,
+        {
             "name": "Warframe 仲裁スケジュール",
             "auto_archive_duration": 1440,
-        },
-        timeout=30
+        }
     )
-    thread_response.raise_for_status()
 
-    thread_id = thread_response.json()["id"]
+    thread_id = thread["id"]
 
     # 日付ごとに投稿
     grouped = {}
@@ -343,66 +413,16 @@ def post_discord_to_channel(api, headers, channel_id, rows):
 
         message = "\n".join(lines)
 
-        response = requests.post(
+        discord_request(
+            "POST",
             f"{api}/channels/{thread_id}/messages",
-            headers=headers,
-            json={"content": message},
-            timeout=30
-        )
-        response.raise_for_status()
-
-    print(f"Discord投稿完了: チャンネル {channel_id}")
-
-
-def post_discord_thread(rows):
-    token = os.environ.get("DISCORD_BOT_TOKEN")
-
-    if not token:
-        raise RuntimeError("DISCORD_BOT_TOKEN がありません。")
-
-    # 投稿先チャンネルを取得
-    channel_ids = [
-        os.environ.get("DISCORD_CHANNEL_ID"),
-        os.environ.get("DISCORD_CHANNEL_ID_2"),
-    ]
-
-    channel_ids = list(dict.fromkeys(
-        channel_id.strip()
-        for channel_id in channel_ids
-        if channel_id and channel_id.strip()
-    ))
-
-    if not channel_ids:
-        raise RuntimeError("投稿先チャンネルがありません。")
-
-    api = "https://discord.com/api/v10"
-
-    headers = {
-        "Authorization": f"Bot {token}",
-        "Content-Type": "application/json",
-    }
-
-    errors = []
-
-    for channel_id in channel_ids:
-        try:
-            post_discord_to_channel(
-                api,
-                headers,
-                channel_id,
-                rows
-            )
-        except Exception as error:
-            print(f"投稿失敗: {channel_id}: {error}")
-            errors.append(channel_id)
-
-    if errors:
-        raise RuntimeError(
-            "一部のDiscord投稿に失敗しました: "
-            + ", ".join(errors)
+            headers,
+            {"content": message}
         )
 
-    print("すべてのDiscordサーバーへの投稿が完了しました。")
+        print(f"{date} の投稿完了")
+
+    print("2つ目のサーバーへの投稿が完了しました！")
 
 
 # ==========================================

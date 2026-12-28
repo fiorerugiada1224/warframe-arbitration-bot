@@ -1,0 +1,172 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warframe 仲裁スケジュール</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #10131b;
+  --panel: #1a2030;
+  --line: #30394d;
+  --text: #f2f4fa;
+  --muted: #aab4c8;
+  --accent: #a9b8ff;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+header {
+  padding: 28px 18px 22px;
+  background: linear-gradient(135deg, #252d49, #151a29);
+  border-bottom: 1px solid var(--line);
+}
+main {
+  width: min(760px, 100%);
+  margin: auto;
+  padding: 18px 14px 50px;
+}
+h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.subtitle {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.day {
+  margin: 18px 0;
+  padding: 15px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.day h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  color: var(--accent);
+}
+.entry {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  gap: 10px;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+  line-height: 1.6;
+  font-size: 14px;
+}
+.time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #d5dcff;
+}
+.mission {
+  overflow-wrap: anywhere;
+}
+.status {
+  color: var(--muted);
+  padding: 30px 5px;
+  text-align: center;
+}
+footer {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 10px 0 30px;
+}
+</style>
+</head>
+<body>
+<header>
+  <main>
+    <h1>Warframe 仲裁スケジュール</h1>
+    <div class="subtitle">週間予定｜日本時間</div>
+    <div class="subtitle" id="updated">読み込み中...</div>
+  </main>
+</header>
+
+<main>
+  <div id="schedule" class="status">予定を読み込んでいます...</div>
+</main>
+
+<footer>Warframe Arbitration Schedule</footer>
+
+<script>
+async function loadSchedule() {
+  const container = document.getElementById("schedule");
+
+  try {
+    const response = await fetch(
+      "./schedule.json? t=" + Date.now()
+    );
+
+    if (!response.ok) {
+      throw new Error("schedule.json が見つかりません");
+    }
+
+    const data = await response.json();
+
+    document.getElementById("updated").textContent =
+      "最終更新：" + data.updated;
+
+    const grouped = {};
+
+    for (const item of data.schedule) {
+      if (!grouped[item.date]) {
+        grouped[item.date] = [];
+      }
+      grouped[item.date].push(item);
+    }
+
+    container.className = "";
+
+    const fragment = document.createDocumentFragment();
+
+    for (const date of Object.keys(grouped).sort()) {
+      const section = document.createElement("section");
+      section.className = "day";
+
+      const heading = document.createElement("h2");
+      heading.textContent = date;
+      section.appendChild(heading);
+
+      for (const item of grouped[date]) {
+        const row = document.createElement("div");
+        row.className = "entry";
+
+        const time = document.createElement("div");
+        time.className = "time";
+        time.textContent = item.time;
+
+        const mission = document.createElement("div");
+        mission.className = "mission";
+        mission.textContent = item.mission;
+
+        row.appendChild(time);
+        row.appendChild(mission);
+        section.appendChild(row);
+      }
+
+      fragment.appendChild(section);
+    }
+
+    container.replaceChildren(fragment);
+
+  } catch (error) {
+    container.textContent =
+      "予定を読み込めませんでした。少し時間をおいて再読み込みしてください。";
+    console.error(error);
+  }
+}
+
+loadSchedule();
+</script>
+</body>
+</html>

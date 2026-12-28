@@ -1,14 +1,15 @@
 
 import os
 import re
+import json
 import asyncio
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import requests
 from playwright.async_api import async_playwright
 
 SOURCE_URL = "https://arbi.wf.wiki/"
-WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
 JST = ZoneInfo("Asia/Tokyo")
 
 CIRCLE_NODES = {
@@ -21,27 +22,17 @@ HEART_NODES = {
 }
 
 TRANSLATIONS = {
-    # ミッション名
-    "虚空洪流": "虚空亀裂",
     "拦截": "傍受",
     "叛逃": "脱出",
     "防御": "防衛",
     "生存": "耐久",
     "挖掘": "発掘",
     "中断": "分裂",
-
-    # 敵勢力
+    "虚空洪流": "虚空亀裂",
     "Grineer": "グリニア",
     "Infestation": "感染体",
     "Corpus": "コーパス",
     "奥罗金": "オロキン",
-
-    # ノード名
-    "光理塔": "Mithra",
-    "阿尼塔": "Ani",
-    "永视弧域": "Everview Arc",
-
-    # 惑星名
     "谷神星": "セレス",
     "火卫一": "フォボス",
     "火卫二": "ダイモス",
@@ -50,21 +41,31 @@ TRANSLATIONS = {
     "扎里曼号": "ザリマン",
     "赛德娜": "セドナ",
     "塞德娜": "セドナ",
-    "月球": "ルア",
-    "地球": "地球",
-    "冥王星": "冥王星",
     "虚空": "Void",
+    "月球": "ルア",
+    "冥王星": "冥王星",
+    "海王星": "海王星",
+    "天王星": "天王星",
+    "土星": "土星",
+    "木星": "木星",
+    "金星": "金星",
+    "地球": "地球",
+    "水星": "水星",
+    "火星": "火星",
+    "光理塔": "Mithra",
+    "阿尼塔": "Ani",
+    "永视弧域": "Everview Arc",
 }
 
 
 def translate(text):
-    for cn, jp in TRANSLATIONS.items():
-        text = text.replace(cn, jp)
+    for original, japanese in TRANSLATIONS.items():
+        text = text.replace(original, japanese)
     return text
 
 
 def add_node_mark(text):
-    match = re.search(r"@\s*([^,]+),\s*([^,]+)", text)
+    match = re.search(r"@\s*([^,]+),\s*([^,\n]+)", text)
 
     if not match:
         return text
@@ -78,14 +79,13 @@ def add_node_mark(text):
     else:
         return text
 
-    # 惑星名の後ろにマークを追加
+    # 惑星名の後ろにマークを付ける
     return text[:match.end(2)] + mark + text[match.end(2):]
 
 
 async def get_schedule_text():
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-
         page = await browser.new_page(
             locale="ja-JP",
             timezone_id="Asia/Tokyo"
@@ -94,139 +94,138 @@ async def get_schedule_text():
         await page.goto(
             SOURCE_URL,
             wait_until="domcontentloaded",
-            timeout=60000
+            timeout=90000
         )
 
         await page.wait_for_function(
-            "() => !document.body.innerText.includes('正在加载仲裁数据') && document.body.innerText.length > 500",
-            timeout=60000
+            """() => {
+                const t = document.body.innerText;
+                return t.includes("未来范围") &&
+                       (t.includes("168 条") || t.includes("168"));
+            }""",
+            timeout=90000
         )
 
         await page.wait_for_timeout(3000)
-
         text = await page.locator("body").inner_text()
-
         await browser.close()
 
         return text
 
 
-def extract_days(text):
+def extract_schedule(text):
     lines = [
-        re.sub(r"\s+", " ", x).strip()
-        for x in text.splitlines()
+        re.sub(r"\s+", " ", line).strip()
+        for line in text.splitlines()
+        if line.strip()
     ]
 
-    schedule = {}
-    current_day = None
-    current_time = None
+    date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})")
+    time_re = re.compile(r"(?<!\d)([01]\d|2[0-3]):([0-5]\d)(?!\d)")
+    mission_re = re.compile(
+        r"(.+?)\s+-\s+(.+?)\s+@\s+([^,]+),\s*(.+)"
+    )
 
-    date_re = re.compile(r"^(20\d{2}-\d{2}-\d{2})")
-    time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+    rows = []
+    current_day = None
+    pending_time = None
 
     for line in lines:
-        dm = date_re.match(line)
+        date_match = date_re.search(line)
 
-        if dm:
-            current_day = dm.group(1)
-            schedule.setdefault(current_day, [])
-            current_time = None
+        if date_match and not time_re.search(line):
+            current_day = date_match.group(1)
+            pending_time = None
             continue
 
-        tm = time_re.match(line)
+        time_match = time_re.search(line)
 
-        if tm and current_day:
-            current_time = line
+        if time_match:
+            time_value = time_match.group(0)
+            after_time = line[time_match.end():].strip()
+
+            if after_time:
+                mission_match = mission_re.search(after_time)
+                if mission_match and current_day:
+                    mission = translate(after_time)
+                    mission = add_node_mark(mission)
+                    rows.append({
+                        "date": current_day,
+                        "time": time_value,
+                        "mission": mission
+                    })
+                    pending_time = None
+                    continue
+
+            pending_time = time_value
             continue
 
-        if current_time and current_day:
-            if " - " in line and " @ " in line:
-                details = translate(line)
-                details = add_node_mark(details)
+        if pending_time and current_day:
+            mission_match = mission_re.search(line)
 
-                schedule[current_day].append(
-                    (current_time, details)
-                )
+            if mission_match:
+                mission = translate(line)
+                mission = add_node_mark(mission)
 
-                current_time = None
+                rows.append({
+                    "date": current_day,
+                    "time": pending_time,
+                    "mission": mission
+                })
 
-    all_rows = []
+                pending_time = None
 
-    for day in sorted(schedule.keys()):
-        for time, mission in schedule[day]:
-            all_rows.append((day, time, mission))
+    # 同じ時刻・同じ日付の重複を除く
+    unique = {}
+    for row in rows:
+        key = (row["date"], row["time"])
+        unique[key] = row
 
-    print("取得した日付:", len(schedule))
-    print("取得した予定数:", len(all_rows))
+    rows = sorted(
+        unique.values(),
+        key=lambda r: (r["date"], r["time"])
+    )
 
-    if len(all_rows) < 168:
+    print("取得した予定数:", len(rows))
+
+    if len(rows) < 160:
         raise RuntimeError(
-            f"予定が168件ありません。取得件数: {len(all_rows)}"
+            f"予定の取得が不完全です。取得件数: {len(rows)}。サイトの表示形式を確認してください。"
         )
 
-    weekly_rows = all_rows[:168]
+    # 168件を超えた場合は先頭168件
+    rows = rows[:168]
 
-    selected = {}
+    if len(rows) != 168:
+        raise RuntimeError("168件の予定を取得できませんでした。")
 
-    for day, time, mission in weekly_rows:
-        selected.setdefault(day, [])
-        selected[day].append((time, mission))
-
-    print("投稿する日付:", list(selected.keys()))
-    print(
-        "投稿する予定数:",
-        sum(len(v) for v in selected.values())
-    )
-
-    return list(selected.items())
+    return rows
 
 
-def chunk_message(day, rows):
-    heading = f"**Warframe 仲裁｜{day}（日本時間）**"
+def create_site(rows):
+    os.makedirs("site", exist_ok=True)
 
-    lines = [
-        f"`{time}`　{mission}"
-        for time, mission in rows
-    ]
+    data = {
+        "updated": datetime.now(JST).strftime("%Y-%m-%d %H:%M"),
+        "source": SOURCE_URL,
+        "schedule": rows
+    }
 
-    body = heading + "\n" + "\n".join(lines)
+    with open(
+        "site/schedule.json",
+        "w",
+        encoding="utf-8"
+    ) as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
-    chunks = []
-
-    while len(body) > 1900:
-        split_at = body.rfind("\n", 0, 1900)
-
-        if split_at <= 0:
-            split_at = 1900
-
-        chunks.append(body[:split_at])
-        body = body[split_at:].lstrip()
-
-    if body:
-        chunks.append(body)
-
-    return chunks
+    print("サイト用データを作成しました。")
 
 
-def post_to_discord(content):
-    response = requests.post(
-        WEBHOOK_URL,
-        json={"content": content},
-        timeout=30
-    )
-
-    response.raise_for_status()
-
-
-async def main():
-    text = await get_schedule_text()
-
-    days = extract_days(text)
-
-    for day, rows in days:
-        for part in chunk_message(day, rows):
-            post_to_discord(part)
+def main():
+    text = asyncio.run(get_schedule_text())
+    rows = extract_schedule(text)
+    create_site(rows)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

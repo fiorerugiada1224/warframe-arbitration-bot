@@ -29,11 +29,12 @@ jobs:
           python-version: "3.12"
 
       - name: Install packages
-        run: |
-          pip install requests playwright
-          playwright install --with-deps chromium
+        run: pip install requests
 
       - name: Get arbitration schedule
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
         run: python main.py
 
       - name: Prepare website
@@ -50,29 +51,3 @@ jobs:
       - name: Publish website
         id: deployment
         uses: actions/deploy-pages@v4
-
-      - name: Send website link to Discord
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          SITE_URL: https://fiorerugiada1224.github.io/warframe-arbitration-bot/
-        run: |
-          python - <<'PY'
-          import os
-          import requests
-
-          webhook = os.environ["DISCORD_WEBHOOK_URL"]
-          site = os.environ["SITE_URL"]
-
-          response = requests.post(
-              webhook,
-              json={
-                  "content": (
-                      "📅 **Warframe 仲裁｜今週のスケジュール**\n"
-                      f"🔗 {site}"
-                  )
-              },
-              timeout=30
-          )
-          response.raise_for_status()
-          print("Discordへの投稿が完了しました。")
-          PY

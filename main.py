@@ -22,6 +22,7 @@ async def get_schedule_text():
             timeout=60000
         )
         text = await page.locator("body").inner_text()
+        print(text[:5000])
         await browser.close()
         return text
 

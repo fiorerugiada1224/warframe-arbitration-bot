@@ -294,23 +294,11 @@ def create_site(rows):
 
 
 # ==========================================
-# Discord投稿
+# Discord投稿（複数サーバー対応）
 # ==========================================
 
-def post_discord_thread(rows):
-    token = os.environ.get("DISCORD_BOT_TOKEN")
-    channel_id = os.environ.get("DISCORD_CHANNEL_ID")
-
-    if not token or not channel_id:
-        raise RuntimeError(
-            "DISCORD_BOT_TOKEN または DISCORD_CHANNEL_ID がありません。"
-        )
-
-    api = "https://discord.com/api/v10"
-    headers = {
-        "Authorization": f"Bot {token}",
-        "Content-Type": "application/json",
-    }
+def post_discord_to_channel(api, headers, channel_id, rows):
+    print(f"Discord投稿開始: チャンネル {channel_id}")
 
     # 親メッセージ
     parent_response = requests.post(
@@ -363,7 +351,58 @@ def post_discord_thread(rows):
         )
         response.raise_for_status()
 
-    print("Discordへのスレッド投稿が完了しました。")
+    print(f"Discord投稿完了: チャンネル {channel_id}")
+
+
+def post_discord_thread(rows):
+    token = os.environ.get("DISCORD_BOT_TOKEN")
+
+    if not token:
+        raise RuntimeError("DISCORD_BOT_TOKEN がありません。")
+
+    # 投稿先チャンネルを取得
+    channel_ids = [
+        os.environ.get("DISCORD_CHANNEL_ID"),
+        os.environ.get("DISCORD_CHANNEL_ID_2"),
+    ]
+
+    channel_ids = list(dict.fromkeys(
+        channel_id.strip()
+        for channel_id in channel_ids
+        if channel_id and channel_id.strip()
+    ))
+
+    if not channel_ids:
+        raise RuntimeError("投稿先チャンネルがありません。")
+
+    api = "https://discord.com/api/v10"
+
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Content-Type": "application/json",
+    }
+
+    errors = []
+
+    for channel_id in channel_ids:
+        try:
+            post_discord_to_channel(
+                api,
+                headers,
+                channel_id,
+                rows
+            )
+        except Exception as error:
+            print(f"投稿失敗: {channel_id}: {error}")
+            errors.append(channel_id)
+
+    if errors:
+        raise RuntimeError(
+            "一部のDiscord投稿に失敗しました: "
+            + ", ".join(errors)
+        )
+
+    print("すべてのDiscordサーバーへの投稿が完了しました。")
 
 
 # ==========================================

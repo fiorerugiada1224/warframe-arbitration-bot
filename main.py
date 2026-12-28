@@ -3,10 +3,9 @@ import os
 import re
 import json
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import requests
 from playwright.async_api import async_playwright
 
 SOURCE_URL = "https://arbi.wf.wiki/"
@@ -82,7 +81,6 @@ def add_node_mark(text):
     else:
         return text
 
-    # 惑星名の後ろにマークを付ける
     return (
         text[:match.end(2)]
         + mark
@@ -90,13 +88,14 @@ def add_node_mark(text):
     )
 
 
-async def get_schedule_text():
+async def get_schedule_data():
     async with async_playwright() as p:
         browser = await p.chromium.launch()
 
         page = await browser.new_page(
-            locale="ja-JP",
-            timezone_id="Asia/Tokyo"
+            locale="zh-CN",
+            timezone_id="Asia/Tokyo",
+            viewport={"width": 1440, "height": 1000}
         )
 
         await page.goto(
@@ -105,164 +104,144 @@ async def get_schedule_text():
             timeout=90000
         )
 
-        # 仲裁データの読み込みを待つ
-        await page.wait_for_function(
-            """() => {
-                const text = document.body.innerText;
-                return text.length > 300 &&
-                       !text.includes('正在加载仲裁数据');
-            }""",
-            timeout=90000
-        )
+        await page.wait_for_timeout(5000)
+
+        # 7日表示に切り替える
+        seven_day_button = page.get_by_text(
+            "7天",
+            exact=True
+        ).first
+
+        await seven_day_button.click(timeout=15000)
 
         await page.wait_for_timeout(5000)
 
-        # ページをスクロールして表示内容を収集
-        snapshots = await page.evaluate("""
-        async () => {
-            const sleep = ms =>
-                new Promise(resolve => setTimeout(resolve, ms));
+        # 7日分の予定を含む行をDOMから取得
+        records = await page.evaluate("""
+        () => {
+            const elements = Array.from(
+                document.querySelectorAll("body *")
+            );
 
-            const snapshots = [];
-            const elements = [
-                document.scrollingElement,
-                ...Array.from(document.querySelectorAll("*"))
-                    .filter(el =>
-                        el.scrollHeight > el.clientHeight + 100
-                    )
-            ];
+            const candidates = [];
 
-            const targets = [...new Set(elements)]
-                .filter(Boolean)
-                .sort((a, b) =>
-                    b.scrollHeight - a.scrollHeight
-                );
+            for (const el of elements) {
+                const text = (el.innerText || "")
+                    .replace(/\\s+/g, " ")
+                    .trim();
 
-            for (const el of targets.slice(0, 8)) {
-                const max = el.scrollHeight - el.clientHeight;
-                const step = Math.max(200, Math.floor(
-                    el.clientHeight * 0.65
-                ));
-
-                for (let y = 0; y <= max; y += step) {
-                    el.scrollTop = y;
-                    await sleep(350);
-                    snapshots.push(document.body.innerText);
+                if (
+                    text.length > 10 &&
+                    text.length < 300 &&
+                    /(?:[01]?\\d|2[0-3]):[0-5]\\d/.test(text) &&
+                    text.includes("@") &&
+                    text.includes("-")
+                ) {
+                    candidates.push({
+                        text: text,
+                        order: elements.indexOf(el)
+                    });
                 }
-
-                el.scrollTop = max;
-                await sleep(500);
-                snapshots.push(document.body.innerText);
-
-                el.scrollTop = 0;
             }
 
-            window.scrollTo(0, 0);
-            await sleep(300);
+            // 小さい要素を優先して重複を除く
+            candidates.sort(
+                (a, b) => a.text.length - b.text.length
+            );
 
-            snapshots.push(document.body.innerText);
+            const result = [];
+            const seen = new Set();
 
-            return snapshots;
+            for (const item of candidates) {
+                const key = item.text;
+
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    result.push(item);
+                }
+            }
+
+            // DOM上の並び順に戻す
+            result.sort((a, b) => a.order - b.order);
+
+            return {
+                records: result.map(x => x.text),
+                body: document.body.innerText
+            };
         }
         """)
 
         await browser.close()
 
-        # 画面ごとの文章を重複を減らして結合
-        collected = []
-        seen = set()
+        print("7日表示への切り替え後に取得した行数:",
+              len(records["records"]))
 
-        for snapshot in snapshots:
-            for line in snapshot.splitlines():
-                line = re.sub(r"\\s+", " ", line).strip()
-
-                if line and line not in seen:
-                    seen.add(line)
-                    collected.append(line)
-
-        result = "\n".join(collected)
-
-        print("取得した画面数:", len(snapshots))
-        print("取得したテキスト行数:", len(collected))
-
-        return result
+        return records
 
 
-def extract_schedule(text):
-    lines = [
-        re.sub(r"\s+", " ", line).strip()
-        for line in text.splitlines()
-        if line.strip()
-    ]
+def extract_schedule(data):
+    raw_records = data["records"]
+    body = data["body"]
 
-    date_re = re.compile(
-        r"(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?"
+    date_match = re.search(
+        r"(20\d{2})-(\d{2})-(\d{2})",
+        body
     )
 
-    time_re = re.compile(
-        r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)"
-    )
+    if not date_match:
+        raise RuntimeError("開始日を取得できませんでした。")
+
+    current_date = datetime(
+        int(date_match.group(1)),
+        int(date_match.group(2)),
+        int(date_match.group(3))
+    ).date()
 
     rows = []
-    current_day = None
+    previous_minutes = None
 
-    i = 0
+    for raw in raw_records:
+        text = re.sub(r"\s+", " ", raw).strip()
 
-    while i < len(lines):
-        line = lines[i]
+        time_match = re.search(
+            r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)",
+            text
+        )
 
-        # 日付を検出
-        date_match = date_re.search(line)
+        mission_match = re.search(
+            r"([^@]+-\s*.+?@\s*.+)",
+            text
+        )
 
-        if date_match:
-            year = int(date_match.group(1))
-            month = int(date_match.group(2))
-            day = int(date_match.group(3))
+        if not time_match or not mission_match:
+            continue
 
-            current_day = (
-                f"{year:04d}-{month:02d}-{day:02d}"
-            )
+        hour = int(time_match.group(1))
+        minute = int(time_match.group(2))
+        time_value = f"{hour:02d}:{minute:02d}"
 
-        # 時刻を検出
-        time_match = time_re.search(line)
+        minutes = hour * 60 + minute
 
-        if time_match and current_day:
-            time_value = time_match.group(0)
+        # 23時から0時に変わったら翌日
+        if (
+            previous_minutes is not None
+            and minutes < previous_minutes
+        ):
+            current_date += timedelta(days=1)
 
-            # 同じ行にミッションがある場合
-            details = line[time_match.end():].strip()
+        previous_minutes = minutes
 
-            if "@" not in details:
-                details = ""
+        mission = mission_match.group(1).strip()
+        mission = translate(mission)
+        mission = add_node_mark(mission)
 
-                # 次の数行からミッション内容を探す
-                for j in range(i + 1, min(i + 5, len(lines))):
-                    candidate = lines[j]
+        rows.append({
+            "date": current_date.strftime("%Y-%m-%d"),
+            "time": time_value,
+            "mission": mission
+        })
 
-                    # 次の時刻や日付が来たら終了
-                    if time_re.search(candidate):
-                        break
-
-                    if date_re.search(candidate):
-                        break
-
-                    if "@" in candidate and " - " in candidate:
-                        details = candidate
-                        break
-
-            if details and "@" in details and " - " in details:
-                details = translate(details)
-                details = add_node_mark(details)
-
-                rows.append({
-                    "date": current_day,
-                    "time": time_value,
-                    "mission": details
-                })
-
-        i += 1
-
-    # 日付と時刻で重複を除去
+    # 同じ予定の重複を除く
     unique = {}
 
     for row in rows:
@@ -271,10 +250,7 @@ def extract_schedule(text):
 
     rows = sorted(
         unique.values(),
-        key=lambda row: (
-            row["date"],
-            row["time"]
-        )
+        key=lambda x: (x["date"], x["time"])
     )
 
     dates = sorted(set(row["date"] for row in rows))
@@ -282,19 +258,18 @@ def extract_schedule(text):
     print("取得した日付数:", len(dates))
     print("取得した予定数:", len(rows))
 
-    if len(rows) < 100 or len(dates) < 7:
-        print("---- 取得内容の確認 ----")
-        for line in lines[:150]:
-            print(line)
+    for row in rows[:10]:
+        print(row)
 
+    if len(rows) != 168 or len(dates) < 7:
         raise RuntimeError(
-            "予定の取得が不完全です。"
+            "7日分の取得に失敗しました。"
             f"取得件数: {len(rows)}、"
             f"取得日数: {len(dates)}。"
-            "予定を不完全なまま公開しないため停止しました。"
+            "不完全な予定は公開しません。"
         )
 
-    return rows[:168]
+    return rows
 
 
 def create_site(rows):
@@ -323,10 +298,8 @@ def create_site(rows):
 
 
 def main():
-    text = asyncio.run(get_schedule_text())
-
-    rows = extract_schedule(text)
-
+    data = asyncio.run(get_schedule_data())
+    rows = extract_schedule(data)
     create_site(rows)
 
     print("仲裁スケジュールの作成が完了しました。")

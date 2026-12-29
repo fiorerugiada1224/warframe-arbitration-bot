@@ -41,20 +41,6 @@ PARENT_MESSAGE_CONTENT = (
 )
 
 # ==========================================
-# マーク設定
-# ==========================================
-
-CIRCLE_NODES = {
-    "Terrorem", "Munio", "Sinai", "Hyf",
-    "Tyana Pass", "Ose", "Helene",
-}
-
-HEART_NODES = {
-    "Alator", "Cinxia", "Odin",
-    "Oestrus", "Callisto", "Io",
-}
-
-# ==========================================
 # ティア色設定
 # ==========================================
 
@@ -74,10 +60,7 @@ MISSION_TRANSLATIONS = {
     "Defection": "脱出",
     "Defense": "防衛",
     "Survival": "耐久",
-    "Excavation": "発掘",
     "Disruption": "分裂",
-    "Void Flood": "フラッド",
-    "Void Cascade": "カスケード",
     "Void Armageddon": "アルマゲドン",
     "Armageddon": "アルマゲドン",
     "Infested Salvage": "感染回収",
@@ -111,7 +94,7 @@ PLANET_TRANSLATIONS = {
     "Sedna": "セドナ",
     "Eris": "エリス",
     "Lua": "ルア",
-    "Void": "虚空",
+    "Void": "Void",
     "Zariman": "ザリマン",
 }
 
@@ -271,19 +254,12 @@ def get_node_location(node):
     return value.strip(), ""
 
 
-def get_node_mark(node_name):
-    if node_name in CIRCLE_NODES:
-        return "⭕️"
-
-    if node_name in HEART_NODES:
-        return "♥️"
-
-    return ""
-
-
 def get_node_tier(node_id, node_name, tiers, mission_type):
     if "Armageddon" in mission_type:
         return "EX"
+
+    if node_name == "Terrorem":
+        return "B"
 
     if node_id in tiers:
         return normalize_tier(tiers[node_id])
@@ -344,6 +320,14 @@ def get_schedule_data(nodes, tiers):
         if not faction:
             faction = "不明"
 
+        # 不要なミッションは表示しない
+        if mission_type in {
+            "Excavation",
+            "Void Cascade",
+            "Void Flood",
+        }:
+            continue
+
         mission_jp = translate_mission(mission_type)
 
         faction_jp = FACTION_TRANSLATIONS.get(
@@ -355,8 +339,6 @@ def get_schedule_data(nodes, tiers):
             planet,
             planet
         )
-
-        mark = get_node_mark(node_name)
 
         tier = get_node_tier(
             node_id,
@@ -372,7 +354,6 @@ def get_schedule_data(nodes, tiers):
             "timestamp": timestamp,
             "date": date_time.strftime("%Y-%m-%d"),
             "time": date_time.strftime("%H:%M"),
-            "mark": mark,
             "tier": tier,
             "node": node_name,
             "planet": planet_jp,
@@ -420,19 +401,26 @@ def pad_text(value, width):
 # Discord用の列揃え
 # ==========================================
 
+def get_tier_mark(tier):
+    if tier in PURPLE_TIERS:
+        return "🟣"
+
+    if tier in CYAN_TIERS:
+        return "🔵"
+
+    return ""
+
+
 def make_discord_line(item, widths):
     time_text = item["time"]
-
-    if item["mark"]:
-        time_text += " " + item["mark"]
-
     mission = item["mission_type"]
     location = item["node"]
 
     if item["planet"]:
         location += " / " + item["planet"]
 
-    tier = f"({item['tier']})"
+    tier_mark = get_tier_mark(item["tier"])
+    tier = f"{tier_mark} ({item['tier']})" if tier_mark else f"({item['tier']})"
 
     line = (
         pad_text(time_text, widths["time"]) + "  " +
@@ -441,9 +429,7 @@ def make_discord_line(item, widths):
         tier
     )
 
-    if item["mark"]:
-        color = ANSI_PURPLE
-    elif item["tier"] in PURPLE_TIERS:
+    if item["tier"] in PURPLE_TIERS:
         color = ANSI_PURPLE
     elif item["tier"] in CYAN_TIERS:
         color = ANSI_CYAN
@@ -462,12 +448,7 @@ def make_discord_message(date, entries):
     locations = []
 
     for item in entries:
-        time_text = item["time"]
-
-        if item["mark"]:
-            time_text += " " + item["mark"]
-
-        times.append(time_text)
+        times.append(item["time"])
         missions.append(item["mission_type"])
 
         location = item["node"]
@@ -537,14 +518,9 @@ def save_schedule_json(schedule):
     }
 
     for item in schedule:
-        time_text = item["time"]
-
-        if item["mark"]:
-            time_text += " " + item["mark"]
-
         output["schedule"].append({
             "date": item["date"],
-            "time": time_text,
+            "time": item["time"],
             "mission": (
                 f"{item['mission_type']} - "
                 f"{item['faction']} - "

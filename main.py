@@ -406,9 +406,7 @@ def make_discord_line(item):
     if item["planet"]:
         location += f" / {item['planet']}"
 
-    second_line = (
-        f"       {location}"
-    )
+    second_line = f"       {location}"
 
     # ティアの色
     if tier in PURPLE_TIERS:
@@ -435,9 +433,9 @@ def make_discord_message(date, entries):
         "```ansi",
     ]
 
+    # 項目間に空行を入れない
     for item in entries:
         lines.append(make_discord_line(item))
-        lines.append("")
 
     lines.append("```")
 
@@ -550,6 +548,62 @@ def discord_request(method, endpoint, **kwargs):
 
 
 # ==========================================
+# 古いDiscord投稿・スレッド削除
+# ==========================================
+
+def delete_old_discord_posts():
+
+    print("前回のDiscord投稿を確認しています...")
+
+    # 直近100件のメッセージを取得
+    messages = discord_request(
+        "GET",
+        f"/channels/{DISCORD_CHANNEL_ID}/messages",
+        params={"limit": 100}
+    )
+
+    target_content = (
+        "## Warframe 仲裁スケジュール\n"
+        "14日分の予定｜日本時間"
+    )
+
+    deleted = 0
+
+    for message in messages:
+
+        if message.get("content") != target_content:
+            continue
+
+        # Bot自身の投稿だけを対象にする
+        if not message.get("author", {}).get("bot", False):
+            continue
+
+        parent_id = message.get("id")
+
+        # 親投稿に紐づくスレッドIDを取得
+        thread_id = message.get("thread", {}).get("id")
+
+        # 古いスレッドを削除
+        if thread_id:
+            discord_request(
+                "DELETE",
+                f"/channels/{thread_id}"
+            )
+
+            print(f"古いスレッドを削除しました: {thread_id}")
+
+        # 親投稿も削除
+        discord_request(
+            "DELETE",
+            f"/channels/{DISCORD_CHANNEL_ID}/messages/{parent_id}"
+        )
+
+        deleted += 1
+
+    print(f"古い仲裁投稿の削除数: {deleted}")
+
+
+# ==========================================
 # Discord投稿
 # ==========================================
 
@@ -561,6 +615,9 @@ def send_discord(schedule):
         raise RuntimeError(
             "DISCORD_CHANNEL_ID_2 が設定されていません。"
         )
+
+    # 新しい投稿を作る前に古い投稿とスレッドを削除
+    delete_old_discord_posts()
 
     grouped = {}
 

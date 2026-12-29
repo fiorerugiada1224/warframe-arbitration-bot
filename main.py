@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -59,6 +58,7 @@ CYAN_TIERS = {"B+", "B", "B-", "EX"}
 
 MISSION_TRANSLATIONS = {
     "Interception": "傍受",
+    "Defection": "脱出",
     "Defense": "防衛",
     "Survival": "耐久",
     "Excavation": "発掘",
@@ -437,9 +437,9 @@ def make_discord_messages(date, entries):
     for item in entries:
         lines.append(make_discord_line(item))
 
-    # 日付の上だけ余白を入れる
-    # 予定同士には空行を入れない
-    message = "\n\n" + "\n".join(lines)
+    # 日付の上だけ1行空白を作る
+    # ゼロ幅スペースを入れてDiscordで改行が消えるのを防ぐ
+    message = "\u200b\n" + "\n".join(lines)
 
     return [message]
 

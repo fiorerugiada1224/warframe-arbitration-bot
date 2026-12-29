@@ -320,7 +320,7 @@ def get_schedule_data(nodes, tiers):
         if not faction:
             faction = "不明"
 
-        # 不要なミッションは表示しない
+        # 不要なミッションを除外
         if mission_type in {
             "Excavation",
             "Void Cascade",
@@ -420,7 +420,12 @@ def make_discord_line(item, widths):
         location += " / " + item["planet"]
 
     tier_mark = get_tier_mark(item["tier"])
-    tier = f"{tier_mark} ({item['tier']})" if tier_mark else f"({item['tier']})"
+
+    tier = (
+        f"{tier_mark} ({item['tier']})"
+        if tier_mark
+        else f"({item['tier']})"
+    )
 
     line = (
         pad_text(time_text, widths["time"]) + "  " +

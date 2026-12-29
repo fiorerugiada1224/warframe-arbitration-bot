@@ -3,6 +3,7 @@ import os
 import re
 import json
 import time
+import unicodedata
 import requests
 
 from datetime import datetime, timedelta
@@ -30,8 +31,6 @@ DISCORD_BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN")
 DISCORD_CHANNEL_ID = os.getenv("DISCORD_CHANNEL_ID_2")
 
 SCHEDULE_DAYS = 14
-HOURS_PER_DAY = 24
-
 OUTPUT_FILE = Path("site/schedule.json")
 
 # ==========================================
@@ -39,48 +38,28 @@ OUTPUT_FILE = Path("site/schedule.json")
 # ==========================================
 
 CIRCLE_NODES = {
-    "Terrorem",
-    "Munio",
-    "Sinai",
-    "Hyf",
-    "Tyana Pass",
-    "Ose",
-    "Helene",
+    "Terrorem", "Munio", "Sinai", "Hyf",
+    "Tyana Pass", "Ose", "Helene",
 }
 
 HEART_NODES = {
-    "Alator",
-    "Cinxia",
-    "Odin",
-    "Oestrus",
-    "Callisto",
-    "Io",
+    "Alator", "Cinxia", "Odin",
+    "Oestrus", "Callisto", "Io",
 }
 
 # ==========================================
-# 色設定
+# ティア色設定
 # ==========================================
 
 ANSI_PURPLE = "\u001b[0;35m"
 ANSI_CYAN = "\u001b[0;36m"
 ANSI_RESET = "\u001b[0m"
 
-PURPLE_TIERS = {
-    "A+",
-    "A",
-    "A-",
-    "S",
-}
-
-CYAN_TIERS = {
-    "B+",
-    "B",
-    "B-",
-    "EX",
-}
+PURPLE_TIERS = {"A+", "A", "A-", "S"}
+CYAN_TIERS = {"B+", "B", "B-", "EX"}
 
 # ==========================================
-# 日本語翻訳
+# 翻訳
 # ==========================================
 
 MISSION_TRANSLATIONS = {
@@ -130,37 +109,32 @@ PLANET_TRANSLATIONS = {
 }
 
 # ==========================================
-# HTTP取得
+# HTTP
 # ==========================================
 
 def get_response(url):
     response = requests.get(
         url,
         timeout=30,
-        headers={
-            "User-Agent": "Warframe-Arbitration-Bot"
-        }
+        headers={"User-Agent": "Warframe-Arbitration-Bot"}
     )
     response.raise_for_status()
     return response
 
 
 # ==========================================
-# ノード情報取得
+# ノード情報
 # ==========================================
 
 def get_node_data():
     print("ノード情報を取得しています...")
-
     data = get_response(NODE_DATA_URL).json()
-
     print(f"取得したノード情報: {len(data)}")
-
     return data
 
 
 # ==========================================
-# ティア情報取得
+# ティア情報
 # ==========================================
 
 def normalize_tier(value):
@@ -172,10 +146,7 @@ def normalize_tier(value):
         str(value).upper()
     )
 
-    if match:
-        return match.group(1)
-
-    return "F"
+    return match.group(1) if match else "F"
 
 
 def get_tier_data():
@@ -184,19 +155,13 @@ def get_tier_data():
     try:
         text = get_response(TIER_URL).text
 
-        # JavaScriptコメントを除去
         text = re.sub(
             r"/\*.*?\*/",
             "",
             text,
             flags=re.DOTALL
         )
-
-        text = re.sub(
-            r"//.*",
-            "",
-            text
-        )
+        text = re.sub(r"//.*", "", text)
 
         tiers = {}
 
@@ -209,30 +174,25 @@ def get_tier_data():
 
         for match in pattern.finditer(text):
             key = match.group(1).strip()
-            value = normalize_tier(match.group(2))
-
-            tiers[key] = value
+            tiers[key] = normalize_tier(match.group(2))
 
         print(f"取得したティア数: {len(tiers)}")
-
         return tiers
 
     except Exception as error:
-        print(f"ティア情報の取得に失敗: {error}")
+        print(f"ティア情報取得エラー: {error}")
         print("取得できないティアはFとして扱います。")
-
         return {}
 
 
 # ==========================================
-# 仲裁スケジュール取得
+# 仲裁データ
 # ==========================================
 
 def get_arbitration_data():
     print("仲裁スケジュールを取得しています...")
 
     text = get_response(ARBITRATION_URL).text
-
     entries = []
 
     for line in text.splitlines():
@@ -250,19 +210,16 @@ def get_arbitration_data():
             if timestamp > 100000000000:
                 timestamp //= 1000
 
-            if not node_id:
-                continue
-
-            entries.append({
-                "timestamp": timestamp,
-                "node_id": node_id,
-            })
+            if node_id:
+                entries.append({
+                    "timestamp": timestamp,
+                    "node_id": node_id,
+                })
 
         except (ValueError, IndexError):
             continue
 
     print(f"取得したスケジュール数: {len(entries)}")
-
     return entries
 
 
@@ -273,7 +230,6 @@ def get_arbitration_data():
 def translate_mission(mission_type):
     mission_type = str(mission_type).strip()
 
-    # Dark Sectorの文字を削除
     mission_type = re.sub(
         r"^Dark Sector\s+",
         "",
@@ -281,11 +237,6 @@ def translate_mission(mission_type):
         flags=re.IGNORECASE
     )
 
-    # Void系のミッション名
-    if mission_type in MISSION_TRANSLATIONS:
-        return MISSION_TRANSLATIONS[mission_type]
-
-    # Void Armageddonなどは上で処理済み
     return MISSION_TRANSLATIONS.get(
         mission_type,
         mission_type
@@ -293,7 +244,7 @@ def translate_mission(mission_type):
 
 
 # ==========================================
-# ノード名・惑星取得
+# ノード情報の分解
 # ==========================================
 
 def get_node_location(node):
@@ -305,18 +256,13 @@ def get_node_location(node):
     )
 
     if match:
-        node_name = match.group(1).strip()
-        planet = match.group(2).strip()
-    else:
-        node_name = value.strip()
-        planet = ""
+        return (
+            match.group(1).strip(),
+            match.group(2).strip()
+        )
 
-    return node_name, planet
+    return value.strip(), ""
 
-
-# ==========================================
-# マーク取得
-# ==========================================
 
 def get_node_mark(node_name):
     if node_name in CIRCLE_NODES:
@@ -328,24 +274,17 @@ def get_node_mark(node_name):
     return ""
 
 
-# ==========================================
-# ティア取得
-# ==========================================
-
 def get_node_tier(node_id, node_name, tiers, mission_type):
-    # アルマゲドンはEX固定
     if "Armageddon" in mission_type:
         return "EX"
 
-    # ノードIDで検索
     if node_id in tiers:
         return normalize_tier(tiers[node_id])
 
-    # ノード名でも検索
     if node_name in tiers:
         return normalize_tier(tiers[node_name])
 
-    # 見つからない場合はF
+    # ティアが見つからないノードもFで残す
     return "F"
 
 
@@ -356,7 +295,6 @@ def get_node_tier(node_id, node_name, tiers, mission_type):
 def get_schedule_data(nodes, tiers):
     now = datetime.now(JST)
 
-    # 次の正時から開始
     start = now.replace(
         minute=0,
         second=0,
@@ -372,17 +310,13 @@ def get_schedule_data(nodes, tiers):
     print(f"取得終了: {end}")
 
     raw_entries = get_arbitration_data()
-
     schedule = []
 
     for entry in raw_entries:
         timestamp = entry["timestamp"]
         node_id = entry["node_id"]
 
-        date_time = datetime.fromtimestamp(
-            timestamp,
-            JST
-        )
+        date_time = datetime.fromtimestamp(timestamp, JST)
 
         if date_time < start or date_time >= end:
             continue
@@ -395,13 +329,8 @@ def get_schedule_data(nodes, tiers):
 
         node_name, planet = get_node_location(node)
 
-        mission_type = str(
-            node.get("type", "")
-        ).strip()
-
-        faction = str(
-            node.get("enemy", "")
-        ).strip()
+        mission_type = str(node.get("type", "")).strip()
+        faction = str(node.get("enemy", "")).strip()
 
         if not mission_type:
             mission_type = "不明"
@@ -409,7 +338,6 @@ def get_schedule_data(nodes, tiers):
         if not faction:
             faction = "不明"
 
-        # 翻訳
         mission_jp = translate_mission(mission_type)
 
         faction_jp = FACTION_TRANSLATIONS.get(
@@ -422,10 +350,8 @@ def get_schedule_data(nodes, tiers):
             planet
         )
 
-        # マーク
         mark = get_node_mark(node_name)
 
-        # ティア
         tier = get_node_tier(
             node_id,
             node_name,
@@ -437,18 +363,6 @@ def get_schedule_data(nodes, tiers):
         if tier == "C":
             continue
 
-        location = node_name
-
-        if planet_jp:
-            location += f", {planet_jp}"
-
-        mission_text = (
-            f"{mission_jp} - "
-            f"{faction_jp} - "
-            f"{location} "
-            f"({tier})"
-        )
-
         schedule.append({
             "timestamp": timestamp,
             "date": date_time.strftime("%Y-%m-%d"),
@@ -456,25 +370,152 @@ def get_schedule_data(nodes, tiers):
             "mark": mark,
             "tier": tier,
             "node": node_name,
-            "mission": mission_text,
+            "planet": planet_jp,
+            "mission_type": mission_jp,
+            "faction": faction_jp,
         })
 
-    schedule.sort(
-        key=lambda item: item["timestamp"]
-    )
+    schedule.sort(key=lambda item: item["timestamp"])
 
     print(f"表示対象データ数: {len(schedule)}")
 
     if not schedule:
-        raise RuntimeError(
-            "スケジュールが取得できませんでした。"
-        )
+        raise RuntimeError("スケジュールが取得できませんでした。")
 
     return schedule
 
 
 # ==========================================
-# サイト用JSON保存
+# 文字幅調整
+# ==========================================
+
+def display_width(value):
+    width = 0
+
+    for char in str(value):
+        if unicodedata.east_asian_width(char) in ("F", "W"):
+            width += 2
+        else:
+            width += 1
+
+    return width
+
+
+def pad_text(value, width):
+    value = str(value)
+    current = display_width(value)
+
+    if current >= width:
+        return value
+
+    return value + (" " * (width - current))
+
+
+# ==========================================
+# Discord用の列揃え
+# ==========================================
+
+def make_discord_line(item, widths):
+    time_text = item["time"]
+
+    if item["mark"]:
+        time_text += " " + item["mark"]
+
+    mission = item["mission_type"]
+    location = item["node"]
+
+    if item["planet"]:
+        location += " / " + item["planet"]
+
+    tier = f"({item['tier']})"
+
+    line = (
+        pad_text(time_text, widths["time"]) + "  " +
+        pad_text(mission, widths["mission"]) + "  " +
+        pad_text(location, widths["location"]) + "  " +
+        tier
+    )
+
+    # マーク付きはティアに関係なく紫
+    if item["mark"]:
+        color = ANSI_PURPLE
+    elif item["tier"] in PURPLE_TIERS:
+        color = ANSI_PURPLE
+    elif item["tier"] in CYAN_TIERS:
+        color = ANSI_CYAN
+    else:
+        color = ""
+
+    if color:
+        return color + line + ANSI_RESET
+
+    return line
+
+
+def make_discord_message(date, entries):
+    # 日ごとに列幅を計算
+    times = []
+    missions = []
+    locations = []
+
+    for item in entries:
+        time_text = item["time"]
+
+        if item["mark"]:
+            time_text += " " + item["mark"]
+
+        times.append(time_text)
+        missions.append(item["mission_type"])
+
+        location = item["node"]
+
+        if item["planet"]:
+            location += " / " + item["planet"]
+
+        locations.append(location)
+
+    widths = {
+        "time": max(
+            8,
+            max(display_width(x) for x in times)
+        ),
+        "mission": max(
+            8,
+            max(display_width(x) for x in missions)
+        ),
+        "location": max(
+            12,
+            max(display_width(x) for x in locations)
+        ),
+    }
+
+    lines = [
+        f"**Warframe 仲裁｜{date}（日本時間）**",
+        "```ansi",
+    ]
+
+    header = (
+        pad_text("時間", widths["time"]) + "  " +
+        pad_text("ミッション", widths["mission"]) + "  " +
+        pad_text("惑星・ノード", widths["location"]) + "  " +
+        "ティア"
+    )
+
+    lines.append(header)
+    lines.append("-" * display_width(header))
+
+    for item in entries:
+        lines.append(
+            make_discord_line(item, widths)
+        )
+
+    lines.append("```")
+
+    return "\n".join(lines)
+
+
+# ==========================================
+# サイト用JSON
 # ==========================================
 
 def save_schedule_json(schedule):
@@ -496,12 +537,17 @@ def save_schedule_json(schedule):
         time_text = item["time"]
 
         if item["mark"]:
-            time_text += f" {item['mark']}"
+            time_text += " " + item["mark"]
 
         output["schedule"].append({
             "date": item["date"],
             "time": time_text,
-            "mission": item["mission"],
+            "mission": (
+                f"{item['mission_type']} - "
+                f"{item['faction']} - "
+                f"{item['node']}, {item['planet']} "
+                f"({item['tier']})"
+            ),
         })
 
     with open(
@@ -516,74 +562,7 @@ def save_schedule_json(schedule):
             indent=2
         )
 
-    print(
-        f"保存完了: {OUTPUT_FILE}"
-    )
-
-
-# ==========================================
-# Discord色設定
-# ==========================================
-
-def get_line_color(item):
-    # マーク付きはティアに関係なく紫
-    if item["mark"]:
-        return ANSI_PURPLE
-
-    tier = item["tier"]
-
-    if tier in PURPLE_TIERS:
-        return ANSI_PURPLE
-
-    if tier in CYAN_TIERS:
-        return ANSI_CYAN
-
-    # Fなどは通常色
-    return ""
-
-
-# ==========================================
-# Discord投稿用文章
-# ==========================================
-
-def make_discord_line(item):
-    time_text = item["time"]
-
-    if item["mark"]:
-        time_text += f" {item['mark']}"
-
-    line = (
-        f"{time_text} • "
-        f"{item['mission']}"
-    )
-
-    color = get_line_color(item)
-
-    if color:
-        line = (
-            f"{color}{line}{ANSI_RESET}"
-        )
-
-    return line
-
-
-def make_discord_message(date, entries):
-    lines = []
-
-    lines.append(
-        f"**Warframe 仲裁｜{date}（日本時間）**"
-    )
-
-    lines.append("```ansi")
-
-    for item in entries:
-        lines.append(
-            make_discord_line(item)
-        )
-
-    lines.append("```")
-
-    return "\n".join(lines)
+    print(f"保存完了: {OUTPUT_FILE}")
 
 
 # ==========================================
@@ -615,18 +594,12 @@ def discord_request(method, endpoint, **kwargs):
         if response.status_code == 429:
             try:
                 wait_time = float(
-                    response.json().get(
-                        "retry_after",
-                        5
-                    )
+                    response.json().get("retry_after", 5)
                 )
             except Exception:
                 wait_time = 5
 
-            print(
-                f"Discord制限中。{wait_time}秒待機"
-            )
-
+            print(f"Discord制限中。{wait_time}秒待機")
             time.sleep(wait_time + 1)
             continue
 
@@ -658,7 +631,6 @@ def send_discord(schedule):
             "DISCORD_CHANNEL_ID_2 が設定されていません。"
         )
 
-    # 日付ごとにまとめる
     grouped = {}
 
     for item in schedule:
@@ -667,22 +639,19 @@ def send_discord(schedule):
             []
         ).append(item)
 
-    # 親メッセージ
     parent = discord_request(
         "POST",
         f"/channels/{DISCORD_CHANNEL_ID}/messages",
         json={
             "content": (
                 "## Warframe 仲裁スケジュール\n"
-                "週間予定｜日本時間\n"
-                "14日分の予定を掲載しています。"
+                "14日分の予定｜日本時間"
             )
         }
     )
 
     parent_id = parent["id"]
 
-    # スレッド作成
     thread = discord_request(
         "POST",
         (
@@ -699,7 +668,6 @@ def send_discord(schedule):
 
     print("Discordスレッドを作成しました。")
 
-    # 日付ごとに投稿
     for date, entries in grouped.items():
         message = make_discord_message(
             date,
@@ -709,41 +677,28 @@ def send_discord(schedule):
         discord_request(
             "POST",
             f"/channels/{thread_id}/messages",
-            json={
-                "content": message
-            }
+            json={"content": message}
         )
 
-        print(
-            f"Discord投稿完了: {date}"
-        )
-
-    print("Discord投稿完了")
+        print(f"Discord投稿完了: {date}")
 
 
 # ==========================================
-# メイン処理
+# メイン
 # ==========================================
 
 def main():
     print("Warframe 仲裁スケジュール取得開始")
 
-    # ノード情報
     nodes = get_node_data()
-
-    # ティア情報
     tiers = get_tier_data()
 
-    # スケジュール作成
     schedule = get_schedule_data(
         nodes,
         tiers
     )
 
-    # サイトJSON保存
     save_schedule_json(schedule)
-
-    # Discord投稿
     send_discord(schedule)
 
     print("すべての処理が完了しました。")

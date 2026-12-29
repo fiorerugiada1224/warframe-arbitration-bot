@@ -222,10 +222,10 @@ def get_arbitration_data():
 
 
 # ==========================================
-# ミッション翻訳
+# ミッション名の正規化
 # ==========================================
 
-def translate_mission(mission_type):
+def normalize_mission(mission_type):
     mission_type = str(mission_type).strip()
 
     mission_type = re.sub(
@@ -234,6 +234,22 @@ def translate_mission(mission_type):
         mission_type,
         flags=re.IGNORECASE
     )
+
+    mission_type = re.sub(
+        r"\s+",
+        " ",
+        mission_type
+    )
+
+    return mission_type.strip()
+
+
+# ==========================================
+# ミッション翻訳
+# ==========================================
+
+def translate_mission(mission_type):
+    mission_type = normalize_mission(mission_type)
 
     return MISSION_TRANSLATIONS.get(
         mission_type,
@@ -324,7 +340,11 @@ def get_schedule_data(nodes, tiers):
 
         node_name, planet = get_node_location(node)
 
-        mission_type = str(node.get("type", "")).strip()
+        # ミッション名を正規化してから除外判定
+        mission_type = normalize_mission(
+            node.get("type", "")
+        )
+
         faction = str(node.get("enemy", "")).strip()
 
         if not mission_type:
@@ -333,8 +353,11 @@ def get_schedule_data(nodes, tiers):
         if not faction:
             faction = "不明"
 
-        # 除外ミッション
-        if mission_type in EXCLUDED_MISSIONS:
+        # Excavation・Defectionなどを除外
+        if mission_type.casefold() in {
+            mission.casefold()
+            for mission in EXCLUDED_MISSIONS
+        }:
             continue
 
         mission_jp = translate_mission(mission_type)
@@ -356,7 +379,7 @@ def get_schedule_data(nodes, tiers):
             mission_type
         )
 
-        # Cティア以下を除外
+        # Cティアを除外
         if tier == "C":
             continue
 
@@ -405,14 +428,12 @@ def make_discord_line(item):
     tier = item["tier"]
     tier_mark = get_tier_mark(tier)
 
-    # 1行目：時間・ミッション・ティア
     first_line = (
         f"{item['time']}  "
         f"{item['mission_type']}  "
         f"{tier_mark} ({tier})"
     )
 
-    # 2行目：ノード・惑星
     location = item["node"]
 
     if item["planet"]:
@@ -420,7 +441,6 @@ def make_discord_line(item):
 
     second_line = f"       {location}"
 
-    # ティアの色
     if tier in PURPLE_TIERS:
         color = ANSI_PURPLE
     elif tier in CYAN_TIERS:
@@ -595,7 +615,6 @@ def get_existing_arbitration_threads(bot_user_id):
 
     threads = {}
 
-    # アクティブスレッド
     active = discord_request(
         "GET",
         f"/guilds/{guild_id}/threads/active"
@@ -604,7 +623,6 @@ def get_existing_arbitration_threads(bot_user_id):
     for thread in active.get("threads", []):
         threads[thread["id"]] = thread
 
-    # アーカイブ済み公開スレッド
     archived = discord_request(
         "GET",
         f"/channels/{channel_id}/threads/archived/public",
@@ -614,7 +632,6 @@ def get_existing_arbitration_threads(bot_user_id):
     for thread in archived.get("threads", []):
         threads[thread["id"]] = thread
 
-    # Bot自身が作成した仲裁スレッドだけを対象にする
     targets = []
 
     for thread in threads.values():
@@ -642,17 +659,13 @@ def delete_old_arbitration_threads(threads):
     for thread in threads:
         thread_id = thread["thread_id"]
 
-        print(
-            f"古い仲裁スレッドを削除: {thread_id}"
-        )
+        print(f"古い仲裁スレッドを削除: {thread_id}")
 
-        # スレッドを削除
         discord_request(
             "DELETE",
             f"/channels/{thread_id}"
         )
 
-        # 親投稿も削除
         discord_request(
             "DELETE",
             (
@@ -677,7 +690,6 @@ def send_discord(schedule):
             "DISCORD_CHANNEL_ID_2 が設定されていません。"
         )
 
-    # 先に古いスレッドを取得
     bot_user_id = get_bot_user_id()
 
     old_threads = get_existing_arbitration_threads(
@@ -692,7 +704,6 @@ def send_discord(schedule):
             []
         ).append(item)
 
-    # 新しい親投稿
     parent = discord_request(
         "POST",
         f"/channels/{DISCORD_CHANNEL_ID}/messages",
@@ -703,7 +714,6 @@ def send_discord(schedule):
 
     parent_id = parent["id"]
 
-    # 新しいスレッド作成
     thread = discord_request(
         "POST",
         (
@@ -720,7 +730,6 @@ def send_discord(schedule):
 
     print("新しいDiscordスレッドを作成しました。")
 
-    # 日付ごとに投稿
     for date, entries in grouped.items():
 
         message = make_discord_message(
@@ -738,7 +747,6 @@ def send_discord(schedule):
 
     print("新しい14日分の投稿が完了しました。")
 
-    # 新しい投稿が全部成功した後で古いものを削除
     delete_old_arbitration_threads(old_threads)
 
     print("Discord投稿・古いスレッド整理完了")

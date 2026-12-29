@@ -49,7 +49,6 @@ CYAN_TIERS = {"B+", "B", "B-", "EX"}
 
 MISSION_TRANSLATIONS = {
     "Interception": "傍受",
-    "Defection": "脱出",
     "Defense": "防衛",
     "Survival": "耐久",
     "Disruption": "分裂",
@@ -293,6 +292,7 @@ def get_schedule_data(nodes, tiers):
 
     excluded_missions = {
         "Excavation",
+        "Defection",
         "Void Cascade",
         "Void Flood",
     }
@@ -432,9 +432,10 @@ def make_discord_message(date, entries):
         "```ansi",
     ]
 
-    # 項目間に空行を入れない
+    # MISSIONごとに1行の空白を入れる
     for item in entries:
         lines.append(make_discord_line(item))
+        lines.append("")
 
     lines.append("```")
 

@@ -64,12 +64,13 @@ MISSION_TRANSLATIONS = {
     "Survival": "耐久",
     "Excavation": "発掘",
     "Disruption": "分裂",
-    "Void Flood": "フラッド",
+    "Void Flood": "フラット",
     "Void Cascade": "カスケード",
     "Void Armageddon": "アルマゲドン",
     "Armageddon": "アルマゲドン",
     "Infested Salvage": "感染回収",
     "Alchemy": "錬金術",
+    "Mirror Defense": "ミラー防衛",
 }
 
 FACTION_TRANSLATIONS = {
@@ -353,8 +354,18 @@ def get_schedule_data(nodes, tiers):
             mission_type
         )
 
-        # Cだけ除外
+        # Cは除外
         if tier == "C":
+            continue
+
+        # 発掘・フラット・カスケードのFは除外
+        mission_key = mission_type.lower()
+
+        if tier == "F" and mission_key in {
+            "excavation",
+            "void flood",
+            "void cascade",
+        }:
             continue
 
         schedule.append({
@@ -380,61 +391,68 @@ def get_schedule_data(nodes, tiers):
 
 
 # ==========================================
-# Discord用表示（スマホ対応）
+# Discord表示
 # ==========================================
 
 def get_tier_badge(item):
     # マーク付きノードはティアに関係なく紫
-    if item["mark"] or item["tier"] in PURPLE_TIERS:
+    if item["mark"]:
+        return "🟣"
+
+    if item["tier"] in PURPLE_TIERS:
         return "🟣"
 
     if item["tier"] in CYAN_TIERS:
         return "🔹"
 
-    # Fなどは色マークなし
     return ""
-
-
-def make_discord_line(item):
-    mark = f" {item['mark']}" if item["mark"] else ""
-    badge = get_tier_badge(item)
-
-    tier_text = item["tier"]
-
-    if badge:
-        tier_text = f"{badge} {tier_text}"
-
-    # 1行目：時間・マーク・ミッション・ティア
-    first_line = (
-        f"{item['time']}{mark}  "
-        f"{item['mission_type']}  "
-        f"{tier_text}"
-    )
-
-    # 2行目：ノード・惑星
-    location = item["node"]
-
-    if item["planet"]:
-        location += f" / {item['planet']}"
-
-    second_line = f"       {location}"
-
-    return first_line + "\n" + second_line
 
 
 def make_discord_message(date, entries):
     lines = [
         f"**Warframe 仲裁｜{date}（日本時間）**",
-        "```",
+        ""
     ]
 
     for item in entries:
-        lines.append(make_discord_line(item))
+        badge = get_tier_badge(item)
+
+        mark = ""
+        if item["mark"]:
+            mark = f" {item['mark']}"
+
+        if badge:
+            tier_text = f"{badge} **{item['tier']}**"
+        else:
+            tier_text = f"**{item['tier']}**"
+
+        # 1行目：時間・マーク・ミッション・ティア
+        lines.append(
+            f"**{item['time']}**{mark}　"
+            f"**{item['mission_type']}**　"
+            f"{tier_text}"
+        )
+
+        # 2行目：ノード・惑星
+        location = item["node"]
+
+        if item["planet"]:
+            location += f" / {item['planet']}"
+
+        lines.append(f"　└ {location}")
         lines.append("")
 
-    lines.append("```")
+    description = "\n".join(lines).strip()
 
-    return "\n".join(lines)
+    return {
+        "embeds": [{
+            "title": f"⚔️ Warframe 仲裁｜{date}",
+            "description": description,
+            "footer": {
+                "text": "日本時間 • 14日間の仲裁予定"
+            }
+        }]
+    }
 
 
 # ==========================================
@@ -562,45 +580,17 @@ def send_discord(schedule):
             []
         ).append(item)
 
-    parent = discord_request(
-        "POST",
-        f"/channels/{DISCORD_CHANNEL_ID}/messages",
-        json={
-            "content": (
-                "## Warframe 仲裁スケジュール\n"
-                "14日分の予定｜日本時間"
-            )
-        }
-    )
-
-    parent_id = parent["id"]
-
-    thread = discord_request(
-        "POST",
-        (
-            f"/channels/{DISCORD_CHANNEL_ID}"
-            f"/messages/{parent_id}/threads"
-        ),
-        json={
-            "name": "Warframe 仲裁スケジュール",
-            "auto_archive_duration": 10080,
-        }
-    )
-
-    thread_id = thread["id"]
-
-    print("Discordスレッドを作成しました。")
-
+    # 日付ごとにチャンネルへ直接投稿
     for date, entries in grouped.items():
-        message = make_discord_message(
+        payload = make_discord_message(
             date,
             entries
         )
 
         discord_request(
             "POST",
-            f"/channels/{thread_id}/messages",
-            json={"content": message}
+            f"/channels/{DISCORD_CHANNEL_ID}/messages",
+            json=payload
         )
 
         print(f"Discord投稿完了: {date}")

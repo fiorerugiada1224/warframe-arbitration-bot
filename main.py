@@ -408,20 +408,19 @@ def make_discord_line(item):
 
     second_line = f"       {location}"
 
-    # ティアの色
+    # 1行目・2行目を同じティア色にする
     if tier in PURPLE_TIERS:
-        first_line = (
-            ANSI_PURPLE +
-            first_line +
-            ANSI_RESET
-        )
+        color = ANSI_PURPLE
 
     elif tier in CYAN_TIERS:
-        first_line = (
-            ANSI_CYAN +
-            first_line +
-            ANSI_RESET
-        )
+        color = ANSI_CYAN
+
+    else:
+        color = ""
+
+    if color:
+        first_line = color + first_line + ANSI_RESET
+        second_line = color + second_line + ANSI_RESET
 
     return first_line + "\n" + second_line
 
@@ -555,7 +554,6 @@ def delete_old_discord_posts():
 
     print("前回のDiscord投稿を確認しています...")
 
-    # 直近100件のメッセージを取得
     messages = discord_request(
         "GET",
         f"/channels/{DISCORD_CHANNEL_ID}/messages",
@@ -574,16 +572,14 @@ def delete_old_discord_posts():
         if message.get("content") != target_content:
             continue
 
-        # Bot自身の投稿だけを対象にする
         if not message.get("author", {}).get("bot", False):
             continue
 
         parent_id = message.get("id")
 
-        # 親投稿に紐づくスレッドIDを取得
+        # 親投稿に紐づくスレッドを取得
         thread_id = message.get("thread", {}).get("id")
 
-        # 古いスレッドを削除
         if thread_id:
             discord_request(
                 "DELETE",

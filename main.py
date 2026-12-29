@@ -3,7 +3,6 @@ import os
 import re
 import json
 import time
-import unicodedata
 import requests
 
 from datetime import datetime, timedelta
@@ -50,10 +49,6 @@ HEART_NODES = {
 # ==========================================
 # ティア色設定
 # ==========================================
-
-ANSI_PURPLE = "\u001b[0;35m"
-ANSI_CYAN = "\u001b[0;36m"
-ANSI_RESET = "\u001b[0m"
 
 PURPLE_TIERS = {"A+", "A", "A-", "S"}
 CYAN_TIERS = {"B+", "B", "B-", "EX"}
@@ -284,7 +279,6 @@ def get_node_tier(node_id, node_name, tiers, mission_type):
     if node_name in tiers:
         return normalize_tier(tiers[node_name])
 
-    # ティアが見つからないノードもFで残す
     return "F"
 
 
@@ -386,128 +380,57 @@ def get_schedule_data(nodes, tiers):
 
 
 # ==========================================
-# 文字幅調整
+# Discord用表示（スマホ対応）
 # ==========================================
 
-def display_width(value):
-    width = 0
+def get_tier_badge(item):
+    # マーク付きノードはティアに関係なく紫
+    if item["mark"] or item["tier"] in PURPLE_TIERS:
+        return "🟣"
 
-    for char in str(value):
-        if unicodedata.east_asian_width(char) in ("F", "W"):
-            width += 2
-        else:
-            width += 1
+    if item["tier"] in CYAN_TIERS:
+        return "🔹"
 
-    return width
-
-
-def pad_text(value, width):
-    value = str(value)
-    current = display_width(value)
-
-    if current >= width:
-        return value
-
-    return value + (" " * (width - current))
+    # Fなどは色マークなし
+    return ""
 
 
-# ==========================================
-# Discord用の列揃え
-# ==========================================
+def make_discord_line(item):
+    mark = f" {item['mark']}" if item["mark"] else ""
+    badge = get_tier_badge(item)
 
-def make_discord_line(item, widths):
-    time_text = item["time"]
+    tier_text = item["tier"]
 
-    if item["mark"]:
-        time_text += " " + item["mark"]
+    if badge:
+        tier_text = f"{badge} {tier_text}"
 
-    mission = item["mission_type"]
+    # 1行目：時間・マーク・ミッション・ティア
+    first_line = (
+        f"{item['time']}{mark}  "
+        f"{item['mission_type']}  "
+        f"{tier_text}"
+    )
+
+    # 2行目：ノード・惑星
     location = item["node"]
 
     if item["planet"]:
-        location += " / " + item["planet"]
+        location += f" / {item['planet']}"
 
-    tier = f"({item['tier']})"
+    second_line = f"       {location}"
 
-    line = (
-        pad_text(time_text, widths["time"]) + "  " +
-        pad_text(mission, widths["mission"]) + "  " +
-        pad_text(location, widths["location"]) + "  " +
-        tier
-    )
-
-    # マーク付きはティアに関係なく紫
-    if item["mark"]:
-        color = ANSI_PURPLE
-    elif item["tier"] in PURPLE_TIERS:
-        color = ANSI_PURPLE
-    elif item["tier"] in CYAN_TIERS:
-        color = ANSI_CYAN
-    else:
-        color = ""
-
-    if color:
-        return color + line + ANSI_RESET
-
-    return line
+    return first_line + "\n" + second_line
 
 
 def make_discord_message(date, entries):
-    # 日ごとに列幅を計算
-    times = []
-    missions = []
-    locations = []
-
-    for item in entries:
-        time_text = item["time"]
-
-        if item["mark"]:
-            time_text += " " + item["mark"]
-
-        times.append(time_text)
-        missions.append(item["mission_type"])
-
-        location = item["node"]
-
-        if item["planet"]:
-            location += " / " + item["planet"]
-
-        locations.append(location)
-
-    widths = {
-        "time": max(
-            8,
-            max(display_width(x) for x in times)
-        ),
-        "mission": max(
-            8,
-            max(display_width(x) for x in missions)
-        ),
-        "location": max(
-            12,
-            max(display_width(x) for x in locations)
-        ),
-    }
-
     lines = [
         f"**Warframe 仲裁｜{date}（日本時間）**",
-        "```ansi",
+        "```",
     ]
 
-    header = (
-        pad_text("時間", widths["time"]) + "  " +
-        pad_text("ミッション", widths["mission"]) + "  " +
-        pad_text("惑星・ノード", widths["location"]) + "  " +
-        "ティア"
-    )
-
-    lines.append(header)
-    lines.append("-" * display_width(header))
-
     for item in entries:
-        lines.append(
-            make_discord_line(item, widths)
-        )
+        lines.append(make_discord_line(item))
+        lines.append("")
 
     lines.append("```")
 

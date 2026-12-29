@@ -34,6 +34,7 @@ SCHEDULE_DAYS = 14
 OUTPUT_FILE = Path("site/schedule.json")
 
 THREAD_NAME = "Warframe 仲裁スケジュール"
+
 PARENT_MESSAGE_CONTENT = (
     "## Warframe 仲裁スケジュール\n"
     "14日分の予定｜日本時間"
@@ -390,55 +391,129 @@ def get_schedule_data(nodes, tiers):
 
 
 # ==========================================
-# Discord用表示
+# 文字幅調整
 # ==========================================
 
-def get_tier_badge(item):
-    if item["mark"] or item["tier"] in PURPLE_TIERS:
-        return "🟣"
+def display_width(value):
+    width = 0
 
-    if item["tier"] in CYAN_TIERS:
-        return "🔹"
+    for char in str(value):
+        if unicodedata.east_asian_width(char) in ("F", "W"):
+            width += 2
+        else:
+            width += 1
 
-    return ""
+    return width
 
 
-def make_discord_line(item):
-    mark = f" {item['mark']}" if item["mark"] else ""
-    badge = get_tier_badge(item)
+def pad_text(value, width):
+    value = str(value)
+    current = display_width(value)
 
-    tier_text = item["tier"]
+    if current >= width:
+        return value
 
-    if badge:
-        tier_text = f"{badge} {tier_text}"
+    return value + (" " * (width - current))
 
-    first_line = (
-        f"{item['time']}{mark}  "
-        f"{item['mission_type']}  "
-        f"{tier_text}"
-    )
 
+# ==========================================
+# Discord用の列揃え
+# ==========================================
+
+def make_discord_line(item, widths):
+    time_text = item["time"]
+
+    if item["mark"]:
+        time_text += " " + item["mark"]
+
+    mission = item["mission_type"]
     location = item["node"]
 
     if item["planet"]:
-        location += f" / {item['planet']}"
+        location += " / " + item["planet"]
 
-    second_line = f"       {location}"
+    tier = f"({item['tier']})"
 
-    return first_line + "\n" + second_line
+    line = (
+        pad_text(time_text, widths["time"]) + "  " +
+        pad_text(mission, widths["mission"]) + "  " +
+        pad_text(location, widths["location"]) + "  " +
+        tier
+    )
+
+    if item["mark"]:
+        color = ANSI_PURPLE
+    elif item["tier"] in PURPLE_TIERS:
+        color = ANSI_PURPLE
+    elif item["tier"] in CYAN_TIERS:
+        color = ANSI_CYAN
+    else:
+        color = ""
+
+    if color:
+        return color + line + ANSI_RESET
+
+    return line
 
 
 def make_discord_message(date, entries):
-    lines = [
-        f"**Warframe 仲裁｜{date}（日本時間）**",
-        "```",
-    ]
+    times = []
+    missions = []
+    locations = []
 
     for item in entries:
-        lines.append(make_discord_line(item))
-        lines.append("")
+        time_text = item["time"]
+
+        if item["mark"]:
+            time_text += " " + item["mark"]
+
+        times.append(time_text)
+        missions.append(item["mission_type"])
+
+        location = item["node"]
+
+        if item["planet"]:
+            location += " / " + item["planet"]
+
+        locations.append(location)
+
+    widths = {
+        "time": max(
+            8,
+            max(display_width(x) for x in times)
+        ),
+        "mission": max(
+            8,
+            max(display_width(x) for x in missions)
+        ),
+        "location": max(
+            12,
+            max(display_width(x) for x in locations)
+        ),
+    }
+
+    lines = [
+        f"**Warframe 仲裁｜{date}（日本時間）**",
+        "```ansi",
+    ]
+
+    header = (
+        pad_text("時間", widths["time"]) + "  " +
+        pad_text("ミッション", widths["mission"]) + "  " +
+        pad_text("惑星・ノード", widths["location"]) + "  " +
+        "ティア"
+    )
+
+    lines.append(header)
+    lines.append("-" * display_width(header))
+
+    for item in entries:
+        lines.append(
+            make_discord_line(item, widths)
+        )
 
     lines.append("```")
+
     return "\n".join(lines)
 
 
@@ -551,7 +626,7 @@ def discord_request(method, endpoint, **kwargs):
 
 
 # ==========================================
-# Bot自身のID取得
+# Bot情報取得
 # ==========================================
 
 def get_bot_user_id():
@@ -571,12 +646,27 @@ def get_existing_arbitration_threads(bot_user_id):
     print("既存の仲裁スレッドを確認しています...")
 
     channel_id = DISCORD_CHANNEL_ID
+
+    # チャンネル情報からサーバーIDを取得
+    channel = discord_request(
+        "GET",
+        f"/channels/{channel_id}"
+    )
+
+    guild_id = channel.get("guild_id")
+
+    if not guild_id:
+        raise RuntimeError(
+            "サーバーIDを取得できませんでした。"
+        )
+
     threads = {}
 
-    # アクティブなスレッド
+    # アクティブスレッド
+    # 正しいAPIは guilds/{guild_id}/threads/active
     active = discord_request(
         "GET",
-        f"/channels/{channel_id}/threads/active"
+        f"/guilds/{guild_id}/threads/active"
     )
 
     for thread in active.get("threads", []):
@@ -592,7 +682,7 @@ def get_existing_arbitration_threads(bot_user_id):
     for thread in archived.get("threads", []):
         threads[thread["id"]] = thread
 
-    # Bot自身が作成した、名前が完全一致するものだけ対象
+    # Bot自身が作成した仲裁スレッドだけを対象にする
     targets = []
 
     for thread in threads.values():
@@ -601,7 +691,12 @@ def get_existing_arbitration_threads(bot_user_id):
             and thread.get("name") == THREAD_NAME
             and thread.get("parent_id") == channel_id
         ):
-            targets.append(thread)
+            targets.append({
+                "thread_id": thread["id"],
+                "parent_id": thread.get(
+                    "parent_id"
+                ),
+            })
 
     print(f"削除対象の仲裁スレッド: {len(targets)}")
 
@@ -612,17 +707,12 @@ def get_existing_arbitration_threads(bot_user_id):
 # 古い仲裁スレッド削除
 # ==========================================
 
-def delete_old_arbitration_threads():
+def delete_old_arbitration_threads(threads):
     print("古い仲裁スレッドを整理しています...")
 
-    bot_user_id = get_bot_user_id()
-
-    threads = get_existing_arbitration_threads(
-        bot_user_id
-    )
-
     for thread in threads:
-        thread_id = thread["id"]
+        thread_id = thread["thread_id"]
+        parent_id = thread_id
 
         print(
             f"古い仲裁スレッドを削除: {thread_id}"
@@ -634,13 +724,12 @@ def delete_old_arbitration_threads():
             f"/channels/{thread_id}"
         )
 
-        # スレッドの親投稿も削除
-        # メッセージ起点のスレッドではIDが共通
+        # 親投稿も削除
         discord_request(
             "DELETE",
             (
                 f"/channels/{DISCORD_CHANNEL_ID}"
-                f"/messages/{thread_id}"
+                f"/messages/{parent_id}"
             )
         )
 
@@ -659,8 +748,13 @@ def send_discord(schedule):
             "DISCORD_CHANNEL_ID_2 が設定されていません。"
         )
 
-    # 古い仲裁スレッドを先に整理
-    delete_old_arbitration_threads()
+    # 先に古いスレッドを取得しておく
+    # 新しい投稿はまだ削除対象に含まれない
+    bot_user_id = get_bot_user_id()
+
+    old_threads = get_existing_arbitration_threads(
+        bot_user_id
+    )
 
     grouped = {}
 
@@ -698,6 +792,7 @@ def send_discord(schedule):
 
     print("新しいDiscordスレッドを作成しました。")
 
+    # 日付ごとに投稿
     for date, entries in grouped.items():
         message = make_discord_message(
             date,
@@ -712,7 +807,12 @@ def send_discord(schedule):
 
         print(f"Discord投稿完了: {date}")
 
-    print("Discord投稿がすべて完了しました。")
+    print("新しい14日分の投稿が完了しました。")
+
+    # 新しい投稿が全部成功した後で古いものを削除
+    delete_old_arbitration_threads(old_threads)
+
+    print("Discord投稿・古いスレッド整理完了")
 
 
 # ==========================================

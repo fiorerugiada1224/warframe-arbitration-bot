@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -32,6 +31,13 @@ DISCORD_CHANNEL_ID = os.getenv("DISCORD_CHANNEL_ID_2")
 SCHEDULE_DAYS = 14
 OUTPUT_FILE = Path("site/schedule.json")
 
+THREAD_NAME = "Warframe 仲裁スケジュール"
+
+PARENT_MESSAGE_CONTENT = (
+    "## Warframe 仲裁スケジュール\n"
+    "14日分の予定｜日本時間"
+)
+
 # ==========================================
 # ティア色設定
 # ==========================================
@@ -42,6 +48,17 @@ ANSI_RESET = "\u001b[0m"
 
 PURPLE_TIERS = {"S", "A+", "A", "A-"}
 CYAN_TIERS = {"B+", "B", "B-", "EX"}
+
+# ==========================================
+# 除外ミッション
+# ==========================================
+
+EXCLUDED_MISSIONS = {
+    "Excavation",
+    "Defection",
+    "Void Cascade",
+    "Void Flood",
+}
 
 # ==========================================
 # 翻訳
@@ -290,13 +307,6 @@ def get_schedule_data(nodes, tiers):
     raw_entries = get_arbitration_data()
     schedule = []
 
-    excluded_missions = {
-        "Excavation",
-        "Defection",
-        "Void Cascade",
-        "Void Flood",
-    }
-
     for entry in raw_entries:
         timestamp = entry["timestamp"]
         node_id = entry["node_id"]
@@ -323,7 +333,8 @@ def get_schedule_data(nodes, tiers):
         if not faction:
             faction = "不明"
 
-        if mission_type in excluded_missions:
+        # 除外ミッション
+        if mission_type in EXCLUDED_MISSIONS:
             continue
 
         mission_jp = translate_mission(mission_type)
@@ -345,6 +356,7 @@ def get_schedule_data(nodes, tiers):
             mission_type
         )
 
+        # Cティア以下を除外
         if tier == "C":
             continue
 
@@ -408,13 +420,11 @@ def make_discord_line(item):
 
     second_line = f"       {location}"
 
-    # 1行目・2行目を同じティア色にする
+    # ティアの色
     if tier in PURPLE_TIERS:
         color = ANSI_PURPLE
-
     elif tier in CYAN_TIERS:
         color = ANSI_CYAN
-
     else:
         color = ""
 
@@ -432,7 +442,6 @@ def make_discord_message(date, entries):
         "```ansi",
     ]
 
-    # MISSIONごとに1行の空白を入れる
     for item in entries:
         lines.append(make_discord_line(item))
         lines.append("")
@@ -535,6 +544,9 @@ def discord_request(method, endpoint, **kwargs):
             time.sleep(3 + attempt)
             continue
 
+        if response.status_code == 404 and method == "DELETE":
+            return {}
+
         response.raise_for_status()
 
         if response.text:
@@ -548,56 +560,108 @@ def discord_request(method, endpoint, **kwargs):
 
 
 # ==========================================
-# 古いDiscord投稿・スレッド削除
+# Bot情報取得
 # ==========================================
 
-def delete_old_discord_posts():
-
-    print("前回のDiscord投稿を確認しています...")
-
-    messages = discord_request(
+def get_bot_user_id():
+    user = discord_request(
         "GET",
-        f"/channels/{DISCORD_CHANNEL_ID}/messages",
+        "/users/@me"
+    )
+
+    return user["id"]
+
+
+# ==========================================
+# 既存仲裁スレッド取得
+# ==========================================
+
+def get_existing_arbitration_threads(bot_user_id):
+    print("既存の仲裁スレッドを確認しています...")
+
+    channel_id = DISCORD_CHANNEL_ID
+
+    channel = discord_request(
+        "GET",
+        f"/channels/{channel_id}"
+    )
+
+    guild_id = channel.get("guild_id")
+
+    if not guild_id:
+        raise RuntimeError(
+            "サーバーIDを取得できませんでした。"
+        )
+
+    threads = {}
+
+    # アクティブスレッド
+    active = discord_request(
+        "GET",
+        f"/guilds/{guild_id}/threads/active"
+    )
+
+    for thread in active.get("threads", []):
+        threads[thread["id"]] = thread
+
+    # アーカイブ済み公開スレッド
+    archived = discord_request(
+        "GET",
+        f"/channels/{channel_id}/threads/archived/public",
         params={"limit": 100}
     )
 
-    target_content = (
-        "## Warframe 仲裁スケジュール\n"
-        "14日分の予定｜日本時間"
-    )
+    for thread in archived.get("threads", []):
+        threads[thread["id"]] = thread
 
-    deleted = 0
+    # Bot自身が作成した仲裁スレッドだけを対象にする
+    targets = []
 
-    for message in messages:
+    for thread in threads.values():
+        if (
+            thread.get("owner_id") == bot_user_id
+            and thread.get("name") == THREAD_NAME
+            and thread.get("parent_id") == channel_id
+        ):
+            targets.append({
+                "thread_id": thread["id"],
+            })
 
-        if message.get("content") != target_content:
-            continue
+    print(f"削除対象の仲裁スレッド: {len(targets)}")
 
-        if not message.get("author", {}).get("bot", False):
-            continue
+    return targets
 
-        parent_id = message.get("id")
 
-        # 親投稿に紐づくスレッドを取得
-        thread_id = message.get("thread", {}).get("id")
+# ==========================================
+# 古い仲裁スレッド削除
+# ==========================================
 
-        if thread_id:
-            discord_request(
-                "DELETE",
-                f"/channels/{thread_id}"
-            )
+def delete_old_arbitration_threads(threads):
+    print("古い仲裁スレッドを整理しています...")
 
-            print(f"古いスレッドを削除しました: {thread_id}")
+    for thread in threads:
+        thread_id = thread["thread_id"]
+
+        print(
+            f"古い仲裁スレッドを削除: {thread_id}"
+        )
+
+        # スレッドを削除
+        discord_request(
+            "DELETE",
+            f"/channels/{thread_id}"
+        )
 
         # 親投稿も削除
         discord_request(
             "DELETE",
-            f"/channels/{DISCORD_CHANNEL_ID}/messages/{parent_id}"
+            (
+                f"/channels/{DISCORD_CHANNEL_ID}"
+                f"/messages/{thread_id}"
+            )
         )
 
-        deleted += 1
-
-    print(f"古い仲裁投稿の削除数: {deleted}")
+    print("古い仲裁スレッドの整理完了")
 
 
 # ==========================================
@@ -613,8 +677,12 @@ def send_discord(schedule):
             "DISCORD_CHANNEL_ID_2 が設定されていません。"
         )
 
-    # 新しい投稿を作る前に古い投稿とスレッドを削除
-    delete_old_discord_posts()
+    # 先に古いスレッドを取得
+    bot_user_id = get_bot_user_id()
+
+    old_threads = get_existing_arbitration_threads(
+        bot_user_id
+    )
 
     grouped = {}
 
@@ -624,19 +692,18 @@ def send_discord(schedule):
             []
         ).append(item)
 
+    # 新しい親投稿
     parent = discord_request(
         "POST",
         f"/channels/{DISCORD_CHANNEL_ID}/messages",
         json={
-            "content": (
-                "## Warframe 仲裁スケジュール\n"
-                "14日分の予定｜日本時間"
-            )
+            "content": PARENT_MESSAGE_CONTENT
         }
     )
 
     parent_id = parent["id"]
 
+    # 新しいスレッド作成
     thread = discord_request(
         "POST",
         (
@@ -644,15 +711,16 @@ def send_discord(schedule):
             f"/messages/{parent_id}/threads"
         ),
         json={
-            "name": "Warframe 仲裁スケジュール",
+            "name": THREAD_NAME,
             "auto_archive_duration": 10080,
         }
     )
 
     thread_id = thread["id"]
 
-    print("Discordスレッドを作成しました。")
+    print("新しいDiscordスレッドを作成しました。")
 
+    # 日付ごとに投稿
     for date, entries in grouped.items():
 
         message = make_discord_message(
@@ -667,6 +735,13 @@ def send_discord(schedule):
         )
 
         print(f"Discord投稿完了: {date}")
+
+    print("新しい14日分の投稿が完了しました。")
+
+    # 新しい投稿が全部成功した後で古いものを削除
+    delete_old_arbitration_threads(old_threads)
+
+    print("Discord投稿・古いスレッド整理完了")
 
 
 # ==========================================

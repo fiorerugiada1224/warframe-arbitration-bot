@@ -41,6 +41,10 @@ HEART_NODES = {
     "Oestrus", "Callisto", "Io",
 }
 
+# ==========================================
+# 翻訳辞書
+# ==========================================
+
 MISSION_TRANSLATIONS = {
     "Interception": "傍受",
     "Defection": "脱出",
@@ -48,9 +52,10 @@ MISSION_TRANSLATIONS = {
     "Survival": "耐久",
     "Excavation": "発掘",
     "Disruption": "分裂",
-    "Void Flood": "虚空洪流",
-    "Void Cascade": "虚空カスケード",
-    "Void Armageddon": "虚空アルマゲドン",
+    "Void Flood": "フラッド",
+    "Void Cascade": "カスケード",
+    "Void Armageddon": "アルマゲドン",
+    "Armageddon": "アルマゲドン",
     "Infested Salvage": "感染回収",
     "Alchemy": "錬金術",
 }
@@ -71,7 +76,7 @@ PLANET_TRANSLATIONS = {
     "Mars": "火星",
     "Phobos": "フォボス",
     "Deimos": "ダイモス",
-    "Ceres": "セレス",
+    "Ceres": "ケレス",
     "Jupiter": "木星",
     "Europa": "エウロパ",
     "Saturn": "土星",
@@ -81,7 +86,7 @@ PLANET_TRANSLATIONS = {
     "Sedna": "セドナ",
     "Eris": "エリス",
     "Lua": "ルア",
-    "Void": "Void",
+    "Void": "虚空",
     "Zariman": "ザリマン",
 }
 
@@ -91,14 +96,16 @@ WEEKDAYS = [
 
 
 # ==========================================
-# データ取得
+# ダウンロード
 # ==========================================
 
 def download_text(url):
     response = requests.get(
         url,
         timeout=60,
-        headers={"User-Agent": "Warframe-Arbitration-Bot"}
+        headers={
+            "User-Agent": "Warframe-Arbitration-Bot"
+        }
     )
     response.raise_for_status()
     return response.text
@@ -108,52 +115,101 @@ def download_json(url):
     response = requests.get(
         url,
         timeout=60,
-        headers={"User-Agent": "Warframe-Arbitration-Bot"}
+        headers={
+            "User-Agent": "Warframe-Arbitration-Bot"
+        }
     )
     response.raise_for_status()
     return response.json()
 
 
+# ==========================================
+# ノード情報
+# ==========================================
+
 def load_node_data():
     print("ノード情報を取得しています...")
+
     data = download_json(NODE_DATA_URL)
 
     if not isinstance(data, dict):
-        raise RuntimeError("ノード情報の形式が正しくありません。")
+        raise RuntimeError(
+            "ノード情報の形式が正しくありません。"
+        )
 
     print("取得したノード情報:", len(data))
     return data
 
 
+# ==========================================
+# ティア情報
+# ==========================================
+
 def load_tier_data():
     print("仲裁ティア情報を取得しています...")
+
     text = download_text(TIER_URL)
 
     tiers = {}
 
     pattern = re.compile(
-        r'([A-Za-z0-9_]+)\s*:\s*"([A-Z][+-]?)"'
+        r'["\']?([A-Za-z0-9_]+)["\']?'
+        r'\s*:\s*["\']([A-Z][+-]?)["\']'
     )
 
     for node_id, tier in pattern.findall(text):
         tiers[node_id] = tier
 
     if not tiers:
-        raise RuntimeError("ティア情報を取得できませんでした。")
+        raise RuntimeError(
+            "ティア情報を取得できませんでした。"
+            "ティア取得元を確認してください。"
+        )
 
     print("取得したティア数:", len(tiers))
     return tiers
 
 
+# ==========================================
+# 翻訳処理
+# ==========================================
+
 def translate(value, dictionary):
     return dictionary.get(value, value)
 
 
+def translate_mission(value):
+    value = value.strip()
+
+    # Dark Sectorを削除
+    value = re.sub(
+        r"^Dark Sector\s+",
+        "",
+        value,
+        flags=re.IGNORECASE
+    ).strip()
+
+    # Voidをミッション名から削除
+    # Void Armageddon → Armageddon
+    value = re.sub(
+        r"^Void\s+",
+        "",
+        value,
+        flags=re.IGNORECASE
+    ).strip()
+
+    return MISSION_TRANSLATIONS.get(
+        value,
+        value
+    )
+
+
 # ==========================================
-# ミッション情報
+# ミッション情報作成
 # ==========================================
 
 def make_mission(node_id, node_data):
+
     if node_id not in node_data:
         raise RuntimeError(
             f"ノード情報が見つかりません: {node_id}"
@@ -184,16 +240,16 @@ def make_mission(node_id, node_data):
     node_name = match.group(1).strip()
     planet_name = match.group(2).strip()
 
-    mission_jp = translate(
-        mission_type, MISSION_TRANSLATIONS
-    )
+    mission_jp = translate_mission(mission_type)
 
     faction_jp = translate(
-        faction, FACTION_TRANSLATIONS
+        faction,
+        FACTION_TRANSLATIONS
     )
 
     planet_jp = translate(
-        planet_name, PLANET_TRANSLATIONS
+        planet_name,
+        PLANET_TRANSLATIONS
     )
 
     mark = ""
@@ -208,7 +264,7 @@ def make_mission(node_id, node_data):
         f"{node_name}, {planet_jp}"
     )
 
-    return mission, mark
+    return mission, mark, mission_type
 
 
 # ==========================================
@@ -216,6 +272,7 @@ def make_mission(node_id, node_data):
 # ==========================================
 
 def get_schedule_data(node_data, tier_data):
+
     print("仲裁スケジュールを取得しています...")
 
     text = download_text(ARBITRATION_URL)
@@ -238,9 +295,11 @@ def get_schedule_data(node_data, tier_data):
     print("取得開始:", start_time)
     print("取得終了:", end_time)
 
-    all_rows = []
+    rows = []
+    source_count = 0
 
     for line in text.splitlines():
+
         line = line.strip()
 
         if not line:
@@ -263,52 +322,48 @@ def get_schedule_data(node_data, tier_data):
         ):
             continue
 
+        source_count += 1
+
         date_time = datetime.fromtimestamp(
-            timestamp, JST
+            timestamp,
+            JST
         )
 
-        mission, mark = make_mission(
-            node_id, node_data
+        mission, mark, mission_type = make_mission(
+            node_id,
+            node_data
         )
 
-        # ティア情報
-        tier = tier_data.get(node_id, "F")
+        # アルマゲドンはEX固定
+        if "Armageddon" in mission_type:
+            tier = "EX"
+        else:
+            tier = tier_data.get(node_id)
+
+        if not tier:
+            raise RuntimeError(
+                f"ティアが見つかりません: {node_id}"
+            )
 
         # Cティアだけ除外
-        if tier == "C":
+        if tier.upper().startswith("C"):
             continue
 
-        time_text = date_time.strftime("%H:%M")
-
-        all_rows.append({
+        rows.append({
             "timestamp": timestamp,
             "date": date_time.strftime("%Y-%m-%d"),
-            "time": time_text,
+            "time": date_time.strftime("%H:%M"),
             "mark": mark,
             "mission": mission,
             "tier": tier,
         })
 
-    all_rows.sort(key=lambda row: row["timestamp"])
+    rows.sort(
+        key=lambda row: row["timestamp"]
+    )
 
-    print("取得した予定数:", len(all_rows))
-
-    # 元データが336件あることを確認する
-    source_count = 0
-
-    for line in text.splitlines():
-        parts = line.strip().split(",", 1)
-
-        if len(parts) != 2:
-            continue
-
-        try:
-            timestamp = int(parts[0])
-        except ValueError:
-            continue
-
-        if start_timestamp <= timestamp < end_timestamp:
-            source_count += 1
+    print("元データ取得件数:", source_count)
+    print("表示予定数:", len(rows))
 
     if source_count != SCHEDULE_HOURS:
         raise RuntimeError(
@@ -317,27 +372,30 @@ def get_schedule_data(node_data, tier_data):
             "336件そろっていないため公開しません。"
         )
 
-    if len(all_rows) == 0:
-        raise RuntimeError(
-            "Cティア除外後の予定がありません。"
-        )
-
     dates = sorted({
-        row["date"] for row in all_rows
+        row["date"] for row in rows
     })
 
-    print("表示する日付数:", len(dates))
-    print("Cティア除外後:", len(all_rows), "件")
+    if len(dates) < 14:
+        raise RuntimeError(
+            f"日付数が不足しています: {len(dates)}日"
+        )
 
-    return all_rows
+    print("取得した日付数:", len(dates))
+
+    return rows
 
 
 # ==========================================
-# サイト用データ
+# サイト用JSON作成
 # ==========================================
 
 def create_site(rows):
-    os.makedirs("site", exist_ok=True)
+
+    os.makedirs(
+        "site",
+        exist_ok=True
+    )
 
     data = {
         "updated": datetime.now(JST).strftime(
@@ -353,6 +411,7 @@ def create_site(rows):
         "w",
         encoding="utf-8"
     ) as file:
+
         json.dump(
             data,
             file,
@@ -371,9 +430,14 @@ def create_site(rows):
 # ==========================================
 
 def discord_request(
-    method, url, headers, payload=None
+    method,
+    url,
+    headers,
+    payload=None
 ):
+
     for attempt in range(MAX_RETRIES):
+
         try:
             response = requests.request(
                 method,
@@ -384,11 +448,13 @@ def discord_request(
             )
 
         except requests.RequestException:
+
             if attempt == MAX_RETRIES - 1:
                 raise
 
             wait = min(
-                5 * (attempt + 1), 60
+                5 * (attempt + 1),
+                60
             )
 
             print(
@@ -399,10 +465,12 @@ def discord_request(
             continue
 
         if response.status_code == 429:
+
             try:
                 retry_after = float(
                     response.json().get(
-                        "retry_after", 5
+                        "retry_after",
+                        5
                     )
                 )
             except (ValueError, TypeError):
@@ -420,11 +488,13 @@ def discord_request(
         if response.status_code in (
             500, 502, 503, 504
         ):
+
             if attempt == MAX_RETRIES - 1:
                 response.raise_for_status()
 
             wait = min(
-                5 * (attempt + 1), 60
+                5 * (attempt + 1),
+                60
             )
 
             print(
@@ -451,6 +521,7 @@ def discord_request(
 # ==========================================
 
 def post_discord_thread(rows):
+
     token = os.environ.get(
         "DISCORD_BOT_TOKEN"
     )
@@ -485,9 +556,10 @@ def post_discord_thread(rows):
         f"{api}/channels/{channel_id}/messages",
         headers,
         {
-            "content":
+            "content": (
                 "📅 **Warframe 仲裁｜14日間予定**\n"
                 "日本時間・14日分"
+            )
         }
     )
 
@@ -510,12 +582,15 @@ def post_discord_thread(rows):
 
     for row in rows:
         grouped.setdefault(
-            row["date"], []
+            row["date"],
+            []
         ).append(row)
 
     for date in sorted(grouped):
+
         date_obj = datetime.strptime(
-            date, "%Y-%m-%d"
+            date,
+            "%Y-%m-%d"
         )
 
         weekday = WEEKDAYS[
@@ -528,13 +603,14 @@ def post_discord_thread(rows):
         ]
 
         for row in grouped[date]:
-            # 時間の直後にマーク
+
+            # マークは時間の直後
             mark_text = (
                 f" {row['mark']}"
-                if row["mark"] else ""
+                if row["mark"]
+                else ""
             )
 
-            # ティアは括弧内
             lines.append(
                 f"`{row['time']}`{mark_text} • "
                 f"{row['mission']} ({row['tier']})"
@@ -546,12 +622,16 @@ def post_discord_thread(rows):
             "POST",
             f"{api}/channels/{thread_id}/messages",
             headers,
-            {"content": message}
+            {
+                "content": message
+            }
         )
 
         print(f"{date} の投稿完了")
 
-    print("Discordへの投稿が完了しました！")
+    print(
+        "Discordへの投稿が完了しました！"
+    )
 
 
 # ==========================================
@@ -559,7 +639,10 @@ def post_discord_thread(rows):
 # ==========================================
 
 def main():
-    print("Warframe 仲裁スケジュール取得開始")
+
+    print(
+        "Warframe 仲裁スケジュール取得開始"
+    )
 
     node_data = load_node_data()
 

@@ -59,7 +59,6 @@ CYAN_TIERS = {"B+", "B", "B-", "EX"}
 
 MISSION_TRANSLATIONS = {
     "Interception": "傍受",
-    "Defection": "脱出",
     "Defense": "防衛",
     "Survival": "耐久",
     "Excavation": "発掘",
@@ -68,7 +67,6 @@ MISSION_TRANSLATIONS = {
     "Void Cascade": "カスケード",
     "Void Armageddon": "アルマゲドン",
     "Armageddon": "アルマゲドン",
-    "Mirror Defense": "ミラー防衛",
     "Infested Salvage": "感染回収",
     "Alchemy": "錬金術",
 }
@@ -149,15 +147,15 @@ def get_tier_data():
     print("仲裁ティア情報を取得しています...")
 
     try:
-        source = get_response(TIER_URL).text
+        text = get_response(TIER_URL).text
 
-        source = re.sub(
+        text = re.sub(
             r"/\*.*?\*/",
             "",
-            source,
+            text,
             flags=re.DOTALL
         )
-        source = re.sub(r"//.*", "", source)
+        text = re.sub(r"//.*", "", text)
 
         tiers = {}
 
@@ -168,7 +166,7 @@ def get_tier_data():
             re.VERBOSE | re.IGNORECASE
         )
 
-        for match in pattern.finditer(source):
+        for match in pattern.finditer(text):
             key = match.group(1).strip()
             tiers[key] = normalize_tier(match.group(2))
 
@@ -188,10 +186,10 @@ def get_tier_data():
 def get_arbitration_data():
     print("仲裁スケジュールを取得しています...")
 
-    source = get_response(ARBITRATION_URL).text
+    text = get_response(ARBITRATION_URL).text
     entries = []
 
-    for line in source.splitlines():
+    for line in text.splitlines():
         line = line.strip()
 
         if not line or "," not in line:
@@ -358,7 +356,7 @@ def get_schedule_data(nodes, tiers):
             mission_type
         )
 
-        # Cは除外
+        # Cティアは除外
         if tier == "C":
             continue
 
@@ -397,7 +395,6 @@ def get_schedule_data(nodes, tiers):
 # ==========================================
 
 def get_tier_badge(item):
-    # マーク付きノードはティアに関係なく紫
     if item["mark"] or item["tier"] in PURPLE_TIERS:
         return "🟣"
 
@@ -435,31 +432,16 @@ def make_discord_line(item):
 def make_discord_messages(date, entries):
     header = f"【{date}】"
 
-    messages = []
-    current_lines = [header]
-    current_length = len(header)
+    lines = [header]
 
     for item in entries:
-        line = make_discord_line(item)
-        line_length = len(line) + 4
+        lines.append(make_discord_line(item))
 
-        if current_length + line_length > 1800:
-            messages.append(
-                "\n\n\n" + "\n\n\n".join(current_lines)
-            )
+    # 日付の上だけ余白を入れる
+    # 予定同士には空行を入れない
+    message = "\n\n" + "\n".join(lines)
 
-            current_lines = [header]
-            current_length = len(header)
-
-        current_lines.append(line)
-        current_length += line_length
-
-    if current_lines:
-        messages.append(
-            "\n\n\n" + "\n\n\n".join(current_lines)
-        )
-
-    return messages
+    return [message]
 
 
 # ==========================================
@@ -587,7 +569,6 @@ def send_discord(schedule):
             []
         ).append(item)
 
-    # 親メッセージ
     parent = discord_request(
         "POST",
         f"/channels/{DISCORD_CHANNEL_ID}/messages",
@@ -601,7 +582,6 @@ def send_discord(schedule):
 
     parent_id = parent["id"]
 
-    # スレッド作成
     thread = discord_request(
         "POST",
         (
@@ -618,7 +598,6 @@ def send_discord(schedule):
 
     print("Discordスレッドを作成しました。")
 
-    # 日付ごとに投稿
     for date, entries in grouped.items():
         messages = make_discord_messages(
             date,
@@ -629,10 +608,7 @@ def send_discord(schedule):
             discord_request(
                 "POST",
                 f"/channels/{thread_id}/messages",
-                json={
-                    "content": message,
-                    "flags": 4096
-                }
+                json={"content": message}
             )
 
             time.sleep(0.5)

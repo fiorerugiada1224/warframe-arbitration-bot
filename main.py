@@ -6,15 +6,17 @@ import time
 import requests
 
 from datetime import datetime, timedelta, timezone
-from collections import defaultdict
+from zoneinfo import ZoneInfo
+from urllib.parse import quote
 
-# =========================================================
+# ============================================================
 # 設定
-# =========================================================
+# ============================================================
 
-JST = timezone(timedelta(hours=9))
+JST = ZoneInfo("Asia/Tokyo")
 
 ARBITRATION_URL = "https://browse.wf/arbys.txt"
+
 NODE_DATA_URL = (
     "https://raw.githubusercontent.com/"
     "WFCD/warframe-worldstate-data/master/data/solNodes.json"
@@ -22,366 +24,261 @@ NODE_DATA_URL = (
 
 DISCORD_API = "https://discord.com/api/v10"
 
-BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN", "")
+BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN")
 
 CHANNEL_IDS = [
-    os.getenv("DISCORD_CHANNEL_ID", ""),
-    os.getenv("DISCORD_CHANNEL_ID_2", ""),
+    os.getenv("DISCORD_CHANNEL_ID"),
+    os.getenv("DISCORD_CHANNEL_ID_2"),
 ]
 
-CHANNEL_IDS = list(dict.fromkeys(
-    channel_id.strip()
-    for channel_id in CHANNEL_IDS
-    if channel_id and channel_id.strip()
-))
-
-OUTPUT_DIR = "site"
-OUTPUT_FILE = os.path.join(OUTPUT_DIR, "schedule.json")
+CHANNEL_IDS = [x for x in CHANNEL_IDS if x]
 
 THREAD_NAME = "Warframe 仲裁スケジュール"
 
 DAYS_TO_SHOW = 14
-
 REQUEST_TIMEOUT = 30
 
-# =========================================================
-# Discord ANSIカラー
-# =========================================================
-
-RESET = "\033[0m"
-
-BLUE = "\033[34m"
-RED = "\033[31m"
-WHITE = "\033[37m"
-
-# =========================================================
-# ティア固定設定
-# =========================================================
-
-TIER_A = {
-    "Helene",
-    "Odin",
-    "Ose",
-    "Hyf",
-    "Taranis",
-    "Kala",
-    "Tessera",
-    "Akkad",
-    "Hydron",
-    "Seimeni",
-}
-
-TIER_S = {
-    "Cinxia",
-    "Casta",
-    "Oestrus",
-}
-
-TIER_SS = {
-    "Callisto",
-    "Alator",
-}
-
-TIER_B = {
-    "Spear",
-    "Cerberus",
-    "Coba",
-    "Lith",
-    "Lares",
-    "Gaia",
-    "Sinai",
-}
-
-TIER_EX = {
-    "Terrorem",
-}
-
-# =========================================================
-# ミッション除外
-# =========================================================
-
-EXCLUDED_MISSIONS = {
-    "Excavation",
-    "Defection",
-    "Void Cascade",
-    "Void Flood",
-}
-
-# =========================================================
-# 惑星名
-# =========================================================
-
-PLANET_TRANSLATIONS = {
-    "Mercury": "水星",
-    "Venus": "金星",
-    "Earth": "地球",
-    "Mars": "火星",
-    "Phobos": "フォボス",
-    "Deimos": "ダイモス",
-    "Ceres": "ケレス",
-    "Jupiter": "木星",
-    "Europa": "エウロパ",
-    "Saturn": "土星",
-    "Uranus": "天王星",
-    "Neptune": "海王星",
-    "Pluto": "冥王星",
-    "Sedna": "セドナ",
-    "Eris": "エリス",
-    "Lua": "ルア",
-    "Void": "虚空",
-    "Kuva Fortress": "クバ要塞",
-    "Zariman": "ザリマン",
-    "Jupiter Gas City": "木星",
-}
-
-# =========================================================
-# ミッション名翻訳
-# =========================================================
-
-MISSION_TRANSLATIONS = {
-    "Defense": "防衛",
-    "Interception": "傍受",
-    "Survival": "耐久",
-    "Disruption": "分裂",
-    "Mirror Defense": "ミラー防衛",
-    "Void Armageddon": "アルマゲドン",
-    "Infested Salvage": "感染回収",
-    "Alchemy": "錬金術",
-    "Mobile Defense": "機動防衛",
-    "Extermination": "掃滅",
-    "Capture": "確保",
-    "Rescue": "救出",
-    "Spy": "潜入",
-    "Sabotage": "妨害",
-    "Assassination": "抹殺",
-    "Hijack": "ハイジャック",
-    "Volatile": "変動",
-    "Void Cascade": "カスケード",
-    "Void Flood": "フラッド",
-    "Excavation": "発掘",
-    "Defection": "脱出",
-}
-
-# =========================================================
-# HTTP
-# =========================================================
+OUTPUT_DIR = "site"
+OUTPUT_FILE = os.path.join(OUTPUT_DIR, "schedule.json")
 
 SESSION = requests.Session()
 
-SESSION.headers.update({
-    "User-Agent": "Warframe-Arbitration-Discord-Bot/1.0"
-})
+
+# ============================================================
+# ティア設定
+# ============================================================
+
+TIER_A = {
+    "helene",
+    "odin",
+    "ose",
+    "hyf",
+    "taranis",
+    "kala",
+    "tessera",
+    "akkad",
+    "hydron",
+    "seimeni",
+}
+
+TIER_S = {
+    "cinxia",
+    "casta",
+    "oestrus",
+}
+
+TIER_SS = {
+    "callisto",
+    "alator",
+}
+
+TIER_B = {
+    "spear",
+    "cerberus",
+    "coba",
+    "lith",
+    "lares",
+    "gaia",
+    "sinai",
+}
+
+TIER_EX = {
+    "terrorem",
+}
 
 
-def get_url(url):
-    response = SESSION.get(
-        url,
-        timeout=REQUEST_TIMEOUT
-    )
+# ============================================================
+# 除外ミッション
+# ============================================================
+
+EXCLUDED_MISSIONS = {
+    "excavation",
+    "defection",
+    "voidcascade",
+    "voidflood",
+}
+
+
+# ============================================================
+# 共通処理
+# ============================================================
+
+def normalize_name(value):
+    """
+    英語名の大文字小文字、空白、記号の違いを吸収する。
+    """
+    value = str(value or "").strip().casefold()
+    return re.sub(r"[\s\-_]", "", value)
+
+
+def log(message):
+    print(f"[{datetime.now(JST).strftime('%Y-%m-%d %H:%M:%S')}] {message}")
+
+
+def get_json(url):
+    response = SESSION.get(url, timeout=REQUEST_TIMEOUT)
     response.raise_for_status()
-    return response
+    return response.json()
 
 
-# =========================================================
-# Discord API
-# =========================================================
-
-def discord_request(method, endpoint, **kwargs):
-
-    if not BOT_TOKEN:
-        raise RuntimeError(
-            "DISCORD_BOT_TOKEN が設定されていません"
-        )
-
-    url = DISCORD_API + endpoint
-
-    headers = kwargs.pop("headers", {})
-    headers["Authorization"] = f"Bot {BOT_TOKEN}"
-
-    for attempt in range(5):
-
-        response = SESSION.request(
-            method,
-            url,
-            headers=headers,
-            timeout=REQUEST_TIMEOUT,
-            **kwargs
-        )
-
-        if response.status_code == 429:
-
-            try:
-                retry_after = response.json().get(
-                    "retry_after", 2
-                )
-            except Exception:
-                retry_after = 2
-
-            print(
-                f"Discord制限: {retry_after}秒待機"
-            )
-
-            time.sleep(float(retry_after) + 1)
-            continue
-
-        if response.status_code >= 500:
-
-            time.sleep(2 + attempt)
-            continue
-
-        if response.status_code == 204:
-            return None
-
-        if not response.ok:
-
-            print(
-                f"Discord APIエラー: "
-                f"{response.status_code} "
-                f"{response.text[:500]}"
-            )
-
-            response.raise_for_status()
-
-        if response.text:
-            return response.json()
-
-        return None
-
-    raise RuntimeError(
-        f"Discord APIの再試行上限: {endpoint}"
-    )
+def get_text(url):
+    response = SESSION.get(url, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    return response.text
 
 
-# =========================================================
-# ノードデータ取得
-# =========================================================
+# ============================================================
+# ノード情報取得
+# ============================================================
+
+def parse_node_value(value):
+    """
+    solNodes.json の value から惑星名とノード名を取得する。
+
+    例:
+        Mercury / Lares
+        Lares (Mercury)
+    """
+
+    value = str(value or "").strip()
+
+    if "/" in value:
+        parts = [x.strip() for x in value.split("/") if x.strip()]
+
+        if len(parts) >= 2:
+            return parts[0], parts[-1]
+
+    match = re.match(r"^(.*?)\s*\((.*?)\)$", value)
+
+    if match:
+        return match.group(2).strip(), match.group(1).strip()
+
+    return "", value
+
 
 def get_node_data():
+    log("ノード情報を取得しています...")
 
-    print("ノード情報を取得しています...")
+    raw_data = get_json(NODE_DATA_URL)
 
-    response = get_url(NODE_DATA_URL)
-
-    data = response.json()
+    if not isinstance(raw_data, dict):
+        raise ValueError("ノード情報の形式が不正です。")
 
     nodes = {}
 
-    for node_id, info in data.items():
+    for node_id, data in raw_data.items():
 
-        if not isinstance(info, dict):
+        if not isinstance(data, dict):
             continue
 
-        value = info.get("value", "")
-        mission_type = info.get("type", "")
+        value = data.get("value", "")
 
-        if not value:
-            continue
+        planet, node_name = parse_node_value(value)
 
-        match = re.match(
-            r"^(.*?)\s*\((.*?)\)$",
-            value
+        mission_type = (
+            data.get("type")
+            or data.get("missionType")
+            or ""
         )
 
-        if match:
-
-            node_name = match.group(1).strip()
-            planet = match.group(2).strip()
-
-        else:
-
-            node_name = value.strip()
-            planet = ""
+        if not node_name:
+            continue
 
         nodes[node_id] = {
             "node_id": node_id,
-            "name": node_name,
             "planet": planet,
-            "mission": mission_type,
-            "enemy": info.get("enemy", ""),
+            "node": node_name,
+            "mission": str(mission_type),
         }
 
-    print(f"取得したノード数: {len(nodes)}")
+    log(f"取得したノード情報: {len(nodes)}")
 
     return nodes
 
 
-# =========================================================
+# ============================================================
+# ミッション名の整形
+# ============================================================
+
+def format_mission_name(mission):
+    normalized = normalize_name(mission)
+
+    names = {
+        "mirrordefense": "Mirror Defense",
+        "voidarmageddon": "Armageddon",
+        "armageddon": "Armageddon",
+        "voidcascade": "Void Cascade",
+        "voidflood": "Void Flood",
+        "excavation": "Excavation",
+        "defection": "Defection",
+        "survival": "Survival",
+        "defense": "Defense",
+        "mobiledefense": "Mobile Defense",
+        "interception": "Interception",
+        "disruption": "Disruption",
+        "assassination": "Assassination",
+        "capture": "Capture",
+        "rescue": "Rescue",
+        "sabotage": "Sabotage",
+        "spy": "Spy",
+        "extermination": "Extermination",
+    }
+
+    return names.get(normalized, str(mission or "Unknown"))
+
+
+# ============================================================
 # ティア判定
-# =========================================================
-
-def normalize_name(name):
-
-    return (
-        str(name)
-        .strip()
-        .casefold()
-        .replace("-", "")
-        .replace(" ", "")
-    )
-
+# ============================================================
 
 def get_tier(node_name, mission):
+    node_key = normalize_name(node_name)
+    mission_key = normalize_name(mission)
 
-    name = normalize_name(node_name)
-
-    # ミラー防衛はSS固定
-    if normalize_name(mission) == normalize_name(
-        "Mirror Defense"
-    ):
+    # ミラー防衛はSS
+    if mission_key in {
+        "mirrordefense",
+        "voidmirrordefense",
+    }:
         return "SS"
 
-    if name in {
-        normalize_name(x) for x in TIER_A
-    }:
-        return "A"
+    # アルマゲドンはEX
+    if "armageddon" in mission_key:
+        return "EX"
 
-    if name in {
-        normalize_name(x) for x in TIER_S
-    }:
+    # Terrorem はEX
+    if node_key in TIER_EX:
+        return "EX"
+
+    # ノード名による判定
+    if node_key in TIER_SS:
+        return "SS"
+
+    if node_key in TIER_S:
         return "S"
 
-    if name in {
-        normalize_name(x) for x in TIER_SS
-    }:
-        return "SS"
+    if node_key in TIER_A:
+        return "A"
 
-    if name in {
-        normalize_name(x) for x in TIER_B
-    }:
+    if node_key in TIER_B:
         return "B"
-
-    if name in {
-        normalize_name(x) for x in TIER_EX
-    }:
-        return "EX"
-
-    # アルマゲドンはEX固定
-    if normalize_name(mission) == normalize_name(
-        "Void Armageddon"
-    ):
-        return "EX"
-
-    # TerroremもEX固定
-    if name == normalize_name("Terrorem"):
-        return "EX"
 
     return None
 
 
-# =========================================================
-# 表示設定
-# =========================================================
-
-def format_tier(tier):
-
-    if tier == "A":
-        return f"{BLUE}🔵 A{RESET}"
-
-    if tier == "S":
-        return f"{RED}🔴 S{RESET}"
+def get_tier_display(tier):
+    """
+    Discord ANSIカラー表示。
+    """
 
     if tier == "SS":
-        return f"{RED}💓 SS{RESET}"
+        return "\u001b[31m💓 SS\u001b[0m"
+
+    if tier == "S":
+        return "\u001b[31m🔴 S\u001b[0m"
+
+    if tier == "A":
+        return "\u001b[34m🔵 A\u001b[0m"
 
     if tier == "B":
         return "B"
@@ -392,56 +289,24 @@ def format_tier(tier):
     return ""
 
 
-def translate_planet(planet):
-
-    return PLANET_TRANSLATIONS.get(
-        planet,
-        planet
-    )
-
-
-def translate_mission(mission):
-
-    return MISSION_TRANSLATIONS.get(
-        mission,
-        mission
-    )
-
-
-# =========================================================
+# ============================================================
 # 仲裁スケジュール取得
-# =========================================================
+# ============================================================
 
-def get_arbitration_schedule(nodes):
+def parse_arbitration_data(raw_text):
+    """
+    browse.wf/arbys.txt の形式:
 
-    print("仲裁スケジュールを取得しています...")
+        1727884800,SettlementNode11
+        1727888400,ClanNode10
+        1727892000,SolNode64
 
-    response = get_url(ARBITRATION_URL)
+    Unix時刻とノードIDを取得する。
+    """
 
-    now = datetime.now(JST)
+    results = []
 
-    start_time = now.replace(
-        minute=0,
-        second=0,
-        microsecond=0
-    )
-
-    end_time = start_time + timedelta(
-        days=DAYS_TO_SHOW
-    )
-
-    print(f"取得開始: {start_time}")
-    print(f"取得終了: {end_time}")
-
-    schedule = defaultdict(list)
-
-    lines = response.text.splitlines()
-
-    total_count = 0
-    excluded_count = 0
-    unknown_count = 0
-
-    for line in lines:
+    for line in raw_text.splitlines():
 
         line = line.strip()
 
@@ -450,694 +315,740 @@ def get_arbitration_schedule(nodes):
 
         parts = line.split(",")
 
-        if len(parts) != 2:
+        if len(parts) < 2:
             continue
 
         try:
-            timestamp = int(parts[0])
-        except ValueError:
+            timestamp = int(parts[0].strip())
+        except (ValueError, TypeError):
             continue
 
         node_id = parts[1].strip()
 
-        mission_time = datetime.fromtimestamp(
-            timestamp,
-            JST
-        )
-
-        if mission_time < start_time:
+        if not node_id:
             continue
 
-        if mission_time >= end_time:
+        results.append({
+            "timestamp": timestamp,
+            "node_id": node_id,
+        })
+
+    return results
+
+
+def get_arbitration_schedule(nodes):
+    log("仲裁スケジュールを取得しています...")
+
+    raw_text = get_text(ARBITRATION_URL)
+
+    raw_schedule = parse_arbitration_data(raw_text)
+
+    log(f"取得したスケジュール数: {len(raw_schedule)}")
+
+    now = datetime.now(JST)
+
+    start_time = now.replace(
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+
+    end_time = start_time + timedelta(days=DAYS_TO_SHOW)
+
+    start_timestamp = int(start_time.timestamp())
+    end_timestamp = int(end_time.timestamp())
+
+    schedule = []
+
+    excluded_count = 0
+    unknown_count = 0
+
+    for item in raw_schedule:
+
+        timestamp = item["timestamp"]
+        node_id = item["node_id"]
+
+        if timestamp < start_timestamp:
             continue
 
-        node = nodes.get(node_id)
-
-        if not node:
-            unknown_count += 1
+        if timestamp >= end_timestamp:
             continue
 
-        node_name = node["name"]
-        planet = node["planet"]
-        mission = node["mission"]
+        node_info = nodes.get(node_id)
 
-        if mission in EXCLUDED_MISSIONS:
+        if not node_info:
+            continue
 
+        node_name = node_info["node"]
+        planet = node_info["planet"]
+        mission = node_info["mission"]
+
+        mission_key = normalize_name(mission)
+        mission_name = format_mission_name(mission)
+
+        # 除外ミッション
+        if mission_key in EXCLUDED_MISSIONS:
             excluded_count += 1
             continue
 
-        tier = get_tier(
-            node_name,
-            mission
-        )
+        # Dark Sector 系を除外
+        if "darksector" in normalize_name(node_name):
+            excluded_count += 1
+            continue
 
-        # 指定されたティア以外は表示しない
-        if tier not in {
-            "A",
-            "S",
-            "SS",
-            "B",
-            "EX",
-        }:
+        # ティア判定
+        tier = get_tier(node_name, mission)
 
+        # 指定されていないノードは表示しない
+        if tier is None:
             unknown_count += 1
             continue
 
-        date_key = mission_time.strftime(
-            "%Y-%m-%d"
-        )
+        # 日時
+        dt = datetime.fromtimestamp(timestamp, JST)
 
-        item = {
+        schedule.append({
             "timestamp": timestamp,
-            "time": mission_time.strftime("%H:%M"),
-            "date": date_key,
+            "datetime": dt.isoformat(),
+            "date": dt.strftime("%Y-%m-%d"),
+            "date_display": dt.strftime("%m/%d"),
+            "time": dt.strftime("%H:%M"),
             "node_id": node_id,
             "node": node_name,
             "planet": planet,
-            "mission": mission,
+            "mission": mission_name,
             "tier": tier,
-            "enemy": node["enemy"],
-        }
+        })
 
-        schedule[date_key].append(item)
+    schedule.sort(key=lambda x: x["timestamp"])
 
-        total_count += 1
+    log(f"表示対象: {len(schedule)}")
+    log(f"除外ミッション: {excluded_count}")
+    log(f"ティア未登録・対象外: {unknown_count}")
 
-    for date_key in schedule:
-
-        schedule[date_key].sort(
-            key=lambda x: x["timestamp"]
-        )
-
-    print(f"表示対象データ数: {total_count}")
-    print(f"除外ミッション数: {excluded_count}")
-    print(f"ティア対象外・ノード不明: {unknown_count}")
-
-    return dict(schedule)
+    return schedule
 
 
-# =========================================================
+# ============================================================
 # JSON保存
-# =========================================================
+# ============================================================
 
-def save_json(schedule):
-
-    os.makedirs(
-        OUTPUT_DIR,
-        exist_ok=True
-    )
+def save_schedule_json(schedule):
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     output = {
-        "updated_at": datetime.now(
-            JST
-        ).isoformat(),
+        "updated_at": datetime.now(JST).isoformat(),
         "days": DAYS_TO_SHOW,
         "schedule": schedule,
     }
 
-    with open(
-        OUTPUT_FILE,
-        "w",
-        encoding="utf-8"
-    ) as file:
-
+    with open(OUTPUT_FILE, "w", encoding="utf-8") as file:
         json.dump(
             output,
             file,
             ensure_ascii=False,
-            indent=2
+            indent=2,
         )
 
-    print("サイト用JSON保存成功")
+    log(f"JSON保存完了: {OUTPUT_FILE}")
 
 
-# =========================================================
-# Discord表示
-# =========================================================
+# ============================================================
+# Discord API
+# ============================================================
 
-def make_discord_line(item):
+def discord_request(
+    method,
+    endpoint,
+    *,
+    params=None,
+    json_data=None,
+):
+    if not BOT_TOKEN:
+        raise RuntimeError("DISCORD_BOT_TOKEN が設定されていません。")
 
-    time_text = item["time"]
+    url = f"{DISCORD_API}{endpoint}"
 
-    mission = translate_mission(
-        item["mission"]
-    )
+    headers = {
+        "Authorization": f"Bot {BOT_TOKEN}",
+        "Content-Type": "application/json",
+    }
 
-    planet = translate_planet(
-        item["planet"]
-    )
+    for attempt in range(6):
 
-    node = item["node"]
+        response = SESSION.request(
+            method,
+            url,
+            headers=headers,
+            params=params,
+            json=json_data,
+            timeout=REQUEST_TIMEOUT,
+        )
 
-    tier = item["tier"]
+        if response.status_code == 429:
 
-    tier_text = format_tier(tier)
-
-    return (
-        f"{time_text}  "
-        f"{mission}  "
-        f"{node}  "
-        f"{planet}  "
-        f"[{tier_text}]"
-    )
-
-
-def make_day_message(date_key, items):
-
-    date = datetime.strptime(
-        date_key,
-        "%Y-%m-%d"
-    )
-
-    weekday = [
-        "月",
-        "火",
-        "水",
-        "木",
-        "金",
-        "土",
-        "日",
-    ][date.weekday()]
-
-    title = (
-        f"【{date.month}/{date.day} "
-        f"({weekday})】"
-    )
-
-    lines = [
-        make_discord_line(item)
-        for item in items
-    ]
-
-    content = (
-        "```ansi\n"
-        + title
-        + "\n\n"
-        + "\n\n".join(lines)
-        + "\n```"
-    )
-
-    # Discordメッセージ上限対策
-    if len(content) > 1950:
-
-        chunks = []
-        current = []
-
-        for line in lines:
-
-            test = (
-                "```ansi\n"
-                + title
-                + "\n\n"
-                + "\n\n".join(current + [line])
-                + "\n```"
-            )
-
-            if len(test) > 1950 and current:
-
-                chunks.append(
-                    "```ansi\n"
-                    + title
-                    + "\n\n"
-                    + "\n\n".join(current)
-                    + "\n```"
+            try:
+                retry_after = float(
+                    response.json().get("retry_after", 2)
                 )
+            except Exception:
+                retry_after = 2
 
-                current = [line]
+            log(f"Discord制限中。{retry_after}秒待機します。")
+            time.sleep(retry_after + 0.5)
+            continue
 
-            else:
-                current.append(line)
+        if response.status_code == 204:
+            return None
 
-        if current:
+        if response.status_code >= 500:
+            if attempt < 5:
+                time.sleep(2 + attempt)
+                continue
 
-            chunks.append(
-                "```ansi\n"
-                + title
-                + "\n\n"
-                + "\n\n".join(current)
-                + "\n```"
+        if not response.ok:
+            raise RuntimeError(
+                f"Discord API エラー: "
+                f"{response.status_code} "
+                f"{response.text[:1000]}"
             )
 
-        return chunks
+        if not response.text:
+            return None
 
-    return [content]
+        return response.json()
+
+    raise RuntimeError("Discord API の再試行回数を超えました。")
 
 
-# =========================================================
-# Discordスレッド取得
-# =========================================================
+# ============================================================
+# スレッド取得
+# ============================================================
 
 def get_active_threads(channel_id):
+    endpoint = f"/channels/{channel_id}/threads/active"
 
-    try:
+    data = discord_request("GET", endpoint)
+
+    if not isinstance(data, dict):
+        raise RuntimeError("アクティブスレッドの取得結果が不正です。")
+
+    return data.get("threads", [])
+
+
+def get_archived_threads(channel_id, private=False):
+    """
+    アーカイブ済みスレッドをページングして全取得する。
+
+    before にはスレッドIDではなく archive_timestamp を使用する。
+    """
+
+    thread_type = "private" if private else "public"
+
+    endpoint = (
+        f"/channels/{channel_id}/threads/archived/{thread_type}"
+    )
+
+    all_threads = []
+    before = None
+    seen_cursors = set()
+
+    while True:
+
+        params = {
+            "limit": 100,
+        }
+
+        if private:
+            params["joined"] = "true"
+
+        if before:
+            params["before"] = before
 
         data = discord_request(
             "GET",
-            f"/channels/{channel_id}/threads/active"
+            endpoint,
+            params=params,
         )
 
-        return data.get("threads", [])
-
-    except Exception as error:
-
-        print(
-            f"アクティブスレッド取得失敗: {error}"
-        )
-
-        return []
-
-
-def get_archived_threads(channel_id):
-
-    result = []
-
-    endpoints = [
-        f"/channels/{channel_id}/threads/archived/public",
-        f"/channels/{channel_id}/threads/archived/private",
-    ]
-
-    for endpoint in endpoints:
-
-        try:
-
-            data = discord_request(
-                "GET",
-                endpoint,
-                params={
-                    "limit": 100
-                }
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                f"{thread_type}アーカイブの取得結果が不正です。"
             )
 
-            result.extend(
-                data.get("threads", [])
+        threads = data.get("threads", [])
+
+        all_threads.extend(threads)
+
+        if not data.get("has_more"):
+            break
+
+        if not threads:
+            raise RuntimeError(
+                f"{thread_type}アーカイブのページングに失敗しました。"
             )
 
-        except Exception as error:
+        oldest = threads[-1]
 
-            print(
-                f"アーカイブ取得失敗: {error}"
+        metadata = oldest.get("thread_metadata") or {}
+        next_cursor = metadata.get("archive_timestamp")
+
+        if not next_cursor:
+            raise RuntimeError(
+                f"{thread_type}アーカイブの次ページ日時を取得できません。"
             )
+
+        if next_cursor in seen_cursors:
+            raise RuntimeError(
+                f"{thread_type}アーカイブのページングが停止しました。"
+            )
+
+        seen_cursors.add(next_cursor)
+        before = next_cursor
+
+    return all_threads
+
+
+def get_all_channel_threads(channel_id):
+    """
+    アクティブ・公開アーカイブ・非公開アーカイブを取得する。
+
+    一部でも取得に失敗した場合は例外にして、
+    削除確認ができない状態で新スレッドを作らない。
+    """
+
+    log(f"チャンネル {channel_id}: スレッド一覧を取得")
+
+    active = get_active_threads(channel_id)
+
+    archived_public = get_archived_threads(
+        channel_id,
+        private=False,
+    )
+
+    archived_private = get_archived_threads(
+        channel_id,
+        private=True,
+    )
+
+    combined = {}
+
+    for thread in active + archived_public + archived_private:
+
+        thread_id = thread.get("id")
+
+        if thread_id:
+            combined[thread_id] = thread
+
+    result = list(combined.values())
+
+    log(
+        f"取得スレッド数: "
+        f"active={len(active)}, "
+        f"public={len(archived_public)}, "
+        f"private={len(archived_private)}"
+    )
 
     return result
 
 
-def find_existing_threads(channel_id):
+# ============================================================
+# 旧スレッド削除
+# ============================================================
 
-    threads = []
-
-    threads.extend(
-        get_active_threads(channel_id)
-    )
-
-    threads.extend(
-        get_archived_threads(channel_id)
-    )
-
-    unique = {}
-
-    for thread in threads:
-
-        if thread.get("name") == THREAD_NAME:
-
-            unique[thread["id"]] = thread
-
-    return list(
-        unique.values()
-    )
+def find_old_threads(threads):
+    return [
+        thread
+        for thread in threads
+        if thread.get("name") == THREAD_NAME
+    ]
 
 
-# =========================================================
-# スレッドメッセージ整理
-# =========================================================
+def delete_old_threads(channel_id):
+    """
+    旧スレッドを全削除して、再取得して残存確認する。
 
-def clear_thread_messages(thread_id):
+    1. 全スレッド取得
+    2. 名前が一致する旧スレッドを削除
+    3. 全スレッドを再取得
+    4. 旧スレッドが残っていないことを確認
+    5. 確認できた場合だけ新規作成を許可
+    """
 
-    print(
-        f"スレッド内の古い投稿を確認: {thread_id}"
-    )
+    log(f"チャンネル {channel_id}: 旧スレッド削除開始")
 
-    try:
+    # まず全スレッドを取得
+    threads = get_all_channel_threads(channel_id)
 
-        messages = discord_request(
-            "GET",
-            f"/channels/{thread_id}/messages",
-            params={
-                "limit": 100
-            }
-        )
+    old_threads = find_old_threads(threads)
 
-    except Exception as error:
+    if not old_threads:
+        log("削除対象の旧スレッドはありません。")
+    else:
+        log(f"削除対象: {len(old_threads)}件")
 
-        print(
-            f"メッセージ取得失敗: {error}"
-        )
+    delete_errors = []
 
-        return
-
-    for message in messages:
-
-        # Bot自身の投稿だけを削除
-        if not message.get("author", {}).get(
-            "bot", False
-        ):
-            continue
-
-        message_id = message["id"]
-
-        try:
-
-            discord_request(
-                "DELETE",
-                f"/channels/{thread_id}/messages/{message_id}"
-            )
-
-            print(
-                f"古い投稿削除: {message_id}"
-            )
-
-            time.sleep(0.3)
-
-        except Exception as error:
-
-            print(
-                f"投稿削除失敗: {message_id} "
-                f"{error}"
-            )
-
-
-# =========================================================
-# 古いスレッド削除
-# =========================================================
-
-def delete_old_threads(
-    channel_id,
-    threads,
-    keep_thread_id=None
-):
-
-    for thread in threads:
+    for thread in old_threads:
 
         thread_id = thread["id"]
-
-        if thread_id == keep_thread_id:
-            continue
-
-        print(
-            f"古いスレッド削除: {thread_id}"
-        )
+        thread_name = thread.get("name", "")
 
         try:
+            log(
+                f"削除中: {thread_name} "
+                f"({thread_id})"
+            )
 
             discord_request(
                 "DELETE",
-                f"/channels/{thread_id}"
+                f"/channels/{thread_id}",
             )
 
-            print(
-                f"削除成功: {thread_id}"
-            )
+            log(f"削除リクエスト成功: {thread_id}")
 
         except Exception as error:
 
-            # 403でも全体を止めない
-            print(
-                f"削除できませんでした: "
-                f"{thread_id} / {error}"
+            delete_errors.append({
+                "id": thread_id,
+                "error": str(error),
+            })
+
+            log(
+                f"削除失敗: {thread_id} / {error}"
             )
 
+    # Discord側の反映を少し待つ
+    time.sleep(2)
+
+    # 必ず再取得して確認する
+    log("旧スレッドの削除確認を行います。")
+
+    verified_threads = get_all_channel_threads(channel_id)
+
+    remaining = find_old_threads(verified_threads)
+
+    if remaining:
+
+        remaining_ids = [
+            f"{x.get('name')} ({x.get('id')})"
+            for x in remaining
+        ]
+
+        raise RuntimeError(
+            "旧スレッドが残っているため、新規作成を中止します。 "
+            + ", ".join(remaining_ids)
+        )
+
+    log("旧スレッドが残っていないことを確認しました。")
+
+    if delete_errors:
+        log(
+            "削除時にエラーが発生したものの、"
+            "再取得では旧スレッドが残っていませんでした。"
+        )
+
+    return True
+
+
+# ============================================================
+# 新しいスレッド作成
+# ============================================================
+
+def create_new_thread(channel_id):
+    """
+    親チャンネルに新しい公開スレッドを作成する。
+    """
+
+    log(f"新しいスレッドを作成: {channel_id}")
+
+    data = discord_request(
+        "POST",
+        f"/channels/{channel_id}/threads",
+        json_data={
+            "name": THREAD_NAME,
+            "type": 11,
+            "auto_archive_duration": 10080,
+        },
+    )
+
+    if not isinstance(data, dict) or not data.get("id"):
+        raise RuntimeError("新しいスレッドを作成できませんでした。")
+
+    thread_id = data["id"]
+
+    log(f"新スレッド作成完了: {thread_id}")
+
+    return thread_id
+
+
+# ============================================================
+# Discord表示用データ
+# ============================================================
+
+def make_schedule_line(item):
+    """
+    時間・ミッション・惑星・ノード・ティアの位置を揃える。
+    """
+
+    time_text = item["time"]
+    mission = item["mission"]
+    planet = item["planet"]
+    node = item["node"]
+    tier = item["tier"]
+
+    tier_text = get_tier_display(tier)
+
+    # ANSIコードブロック内で列を揃える
+    return (
+        f"{time_text:<5}  "
+        f"{mission:<18}  "
+        f"{planet:<12}  "
+        f"{node:<14}  "
+        f"{tier_text}"
+    )
+
+
+def make_day_message(date_text, items):
+    """
+    1日分の表示を作成する。
+    """
+
+    lines = []
+
+    lines.append(f"📅 {date_text}")
+    lines.append("")
+
+    for item in items:
+        lines.append(make_schedule_line(item))
+        lines.append("")
+
+    body = "\n".join(lines).rstrip()
+
+    return f"```ansi\n{body}\n```"
+
+
+def make_discord_messages(schedule):
+    """
+    日付ごとに分けてDiscord用メッセージを作る。
+    """
+
+    grouped = {}
+
+    for item in schedule:
+        grouped.setdefault(item["date"], []).append(item)
+
+    messages = []
+
+    for date_text in sorted(grouped):
+
+        items = grouped[date_text]
+
+        message = make_day_message(
+            date_text,
+            items,
+        )
+
+        # Discordの2000文字制限対策
+        if len(message) <= 1900:
+            messages.append(message)
             continue
 
+        # 1日分が長すぎる場合は分割
+        current_lines = [
+            f"📅 {date_text}",
+            "",
+        ]
 
-# =========================================================
-# 新しいスレッド作成
-# =========================================================
+        for item in items:
 
-def create_thread(channel_id):
+            line = make_schedule_line(item)
 
-    parent = discord_request(
-        "POST",
-        f"/channels/{channel_id}/messages",
-        json={
-            "content": (
-                "Warframe 仲裁スケジュールを更新しました。"
-            )
-        }
-    )
-
-    message_id = parent["id"]
-
-    thread = discord_request(
-        "POST",
-        f"/channels/{channel_id}/messages/"
-        f"{message_id}/threads",
-        json={
-            "name": THREAD_NAME,
-            "auto_archive_duration": 10080,
-        }
-    )
-
-    print(
-        f"スレッド作成成功: {thread['id']}"
-    )
-
-    return thread["id"]
-
-
-# =========================================================
-# スレッド再利用・投稿
-# =========================================================
-
-def send_schedule_to_thread(
-    channel_id,
-    thread_id,
-    schedule
-):
-
-    # アーカイブ済みの場合は再開
-    try:
-
-        discord_request(
-            "POST",
-            f"/channels/{thread_id}",
-            json={
-                "archived": False
-            }
-        )
-
-    except Exception as error:
-
-        print(
-            f"スレッド再開失敗: {error}"
-        )
-
-    # 過去のBot投稿を整理
-    clear_thread_messages(thread_id)
-
-    for date_key in sorted(schedule):
-
-        items = schedule[date_key]
-
-        messages = make_day_message(
-            date_key,
-            items
-        )
-
-        for content in messages:
-
-            discord_request(
-                "POST",
-                f"/channels/{thread_id}/messages",
-                json={
-                    "content": content
-                }
+            candidate = "\n".join(
+                current_lines + [line, ""]
             )
 
-            time.sleep(0.4)
+            candidate_message = (
+                f"```ansi\n{candidate.rstrip()}\n```"
+            )
 
-        print(
-            f"投稿完了: {date_key}"
+            if len(candidate_message) > 1900:
+
+                if len(current_lines) > 2:
+                    messages.append(
+                        "```ansi\n"
+                        + "\n".join(current_lines).rstrip()
+                        + "\n```"
+                    )
+
+                current_lines = [
+                    f"📅 {date_text}（続き）",
+                    "",
+                    line,
+                    "",
+                ]
+
+            else:
+                current_lines.append(line)
+                current_lines.append("")
+
+        if len(current_lines) > 2:
+            messages.append(
+                "```ansi\n"
+                + "\n".join(current_lines).rstrip()
+                + "\n```"
+            )
+
+    return messages
+
+
+# ============================================================
+# Discordへスケジュール送信
+# ============================================================
+
+def send_message_to_thread(thread_id, content):
+    discord_request(
+        "POST",
+        f"/channels/{thread_id}/messages",
+        json_data={
+            "content": content,
+        },
+    )
+
+
+def send_schedule_to_thread(thread_id, schedule):
+    messages = make_discord_messages(schedule)
+
+    if not messages:
+        send_message_to_thread(
+            thread_id,
+            "現在、表示対象の仲裁スケジュールはありません。",
         )
-
-
-# =========================================================
-# サーバーごとの投稿
-# =========================================================
-
-def send_discord_to_channel(
-    channel_id,
-    schedule
-):
-
-    print(
-        f"Discord投稿開始: {channel_id}"
-    )
-
-    old_threads = find_existing_threads(
-        channel_id
-    )
-
-    print(
-        f"既存スレッド数: {len(old_threads)}"
-    )
-
-    # 既存スレッドを再利用
-    thread_id = None
-
-    if old_threads:
-
-        old_threads.sort(
-            key=lambda x: int(x["id"]),
-            reverse=True
-        )
-
-        thread_id = old_threads[0]["id"]
-
-        print(
-            f"既存スレッドを再利用: {thread_id}"
-        )
-
-    else:
-
-        thread_id = create_thread(
-            channel_id
-        )
-
-    # 最新スケジュールを投稿
-    send_schedule_to_thread(
-        channel_id,
-        thread_id,
-        schedule
-    )
-
-    # 使用中以外の古いスレッドを削除
-    delete_old_threads(
-        channel_id,
-        old_threads,
-        keep_thread_id=thread_id
-    )
-
-    print(
-        f"新しいスケジュール投稿完了: {channel_id}"
-    )
-
-
-def send_discord(schedule):
-
-    print("Discord投稿開始")
-
-    if not CHANNEL_IDS:
-
-        print(
-            "投稿先チャンネルIDがありません"
-        )
-
         return
 
-    failures = []
+    log(f"送信メッセージ数: {len(messages)}")
 
-    for index, channel_id in enumerate(
-        CHANNEL_IDS,
-        start=1
-    ):
+    for index, message in enumerate(messages, start=1):
 
-        print(
-            f"投稿先 {index}/{len(CHANNEL_IDS)}"
+        send_message_to_thread(
+            thread_id,
+            message,
         )
 
-        try:
+        log(
+            f"送信完了: {index}/{len(messages)}"
+        )
 
-            send_discord_to_channel(
+        time.sleep(0.5)
+
+
+# ============================================================
+# チャンネルごとの処理
+# ============================================================
+
+def send_schedule_to_channel(channel_id, schedule):
+    """
+    チャンネル単位で独立して処理する。
+
+    旧スレッド削除と確認が完了しない限り、
+    新しいスレッドは作成しない。
+    """
+
+    log("=" * 50)
+    log(f"チャンネル処理開始: {channel_id}")
+
+    # 旧スレッドを削除し、残っていないことを確認
+    delete_old_threads(channel_id)
+
+    # 確認後に新しいスレッドを作成
+    thread_id = create_new_thread(channel_id)
+
+    # スケジュール送信
+    send_schedule_to_thread(
+        thread_id,
+        schedule,
+    )
+
+    log(f"チャンネル処理完了: {channel_id}")
+
+
+def send_schedule_to_all_channels(schedule):
+    """
+    片方のチャンネルで失敗しても、
+    もう片方のチャンネルの処理は続ける。
+    """
+
+    errors = []
+
+    for channel_id in CHANNEL_IDS:
+
+        try:
+            send_schedule_to_channel(
                 channel_id,
-                schedule
+                schedule,
             )
 
         except Exception as error:
 
-            print(
-                f"投稿先 {index} でエラー: {error}"
+            errors.append({
+                "channel_id": channel_id,
+                "error": str(error),
+            })
+
+            log(
+                f"チャンネル処理失敗: "
+                f"{channel_id} / {error}"
             )
 
-            failures.append(
-                (channel_id, str(error))
-            )
-
-            # 次のサーバーへ続行
             continue
 
-    if failures:
+    if errors:
 
-        print("Discord投稿失敗一覧")
+        error_text = "\n".join(
+            f"{x['channel_id']}: {x['error']}"
+            for x in errors
+        )
 
-        for channel_id, error in failures:
-
-            print(
-                f"{channel_id}: {error}"
-            )
-
-    else:
-
-        print(
-            "すべてのDiscord投稿完了"
+        raise RuntimeError(
+            "一部チャンネルで処理に失敗しました。\n"
+            + error_text
         )
 
 
-# =========================================================
+# ============================================================
 # メイン処理
-# =========================================================
+# ============================================================
 
 def main():
+    log("=" * 60)
+    log("Warframe 仲裁スケジュール取得開始")
+    log("=" * 60)
 
-    print(
-        "=================================="
-    )
-
-    print(
-        "Warframe 仲裁スケジュール取得開始"
-    )
-
-    print(
-        "=================================="
-    )
-
-    try:
-
-        nodes = get_node_data()
-
-        schedule = get_arbitration_schedule(
-            nodes
+    if not BOT_TOKEN:
+        raise RuntimeError(
+            "DISCORD_BOT_TOKEN が設定されていません。"
         )
 
-        if not schedule:
-
-            print(
-                "表示対象のスケジュールがありません"
-            )
-
-            return
-
-        save_json(schedule)
-
-        send_discord(schedule)
-
-        print(
-            "=================================="
+    if not CHANNEL_IDS:
+        raise RuntimeError(
+            "DiscordチャンネルIDが設定されていません。"
         )
 
-        print(
-            "すべての処理が終了しました"
-        )
+    # ノード情報
+    nodes = get_node_data()
 
-        print(
-            "=================================="
-        )
+    # 仲裁スケジュール
+    schedule = get_arbitration_schedule(nodes)
 
-    except Exception as error:
+    # Webサイト用JSON保存
+    save_schedule_json(schedule)
 
-        print(
-            f"処理エラー: {error}"
-        )
+    # Discord送信
+    send_schedule_to_all_channels(schedule)
 
-        raise
+    log("=" * 60)
+    log("すべての処理が完了しました。")
+    log("=" * 60)
 
 
 if __name__ == "__main__":
